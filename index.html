@@ -260,8 +260,34 @@
 
           <canvas id="rangeCanvas" class="viz-canvas" width="760" height="260"></canvas>
 
+          <div id="rangeGuideBox" class="range-guide-box mt-12">
+            <div class="range-guide-head">
+              <strong>跟着声音一步步测（不用懂 C3-E5）</strong>
+              <span id="rangeGuideStepBadge" class="badge badge-gold">共 2 步：先探低音 → 再探高音</span>
+            </div>
+            <div class="range-guide-current">
+              <div class="range-guide-note-wrap">
+                <span id="rangeGuideNote" class="range-guide-note">低5·Sol</span>
+                <span id="rangeGuideRel" class="range-guide-rel">中音起点（舒适说话位）</span>
+              </div>
+              <span id="rangeGuideFeedback" class="range-guide-feedback">点下方开始，听完 1 声就轻哼「嗯——」</span>
+            </div>
+            <div id="rangeGuideHoldTrack" class="ear-hold-track hidden">
+              <div id="rangeGuideHoldFill" class="ear-hold-fill"></div>
+            </div>
+            <div class="range-guide-main-row">
+              <button id="btnRangeGuideStart" type="button" class="btn btn-primary btn-lg">开始带唱测音域（自动递进）</button>
+              <button id="btnRangeSwitchDir" type="button" class="btn btn-outline btn-lg hidden">下不去了，改测高音 ↑</button>
+            </div>
+            <div class="range-step-row">
+              <button id="btnRangeStepDown" type="button" class="btn btn-ghost btn-sm">↓ 低一格</button>
+              <button id="btnRangeReplay" type="button" class="btn btn-outline btn-sm">重播当前音</button>
+              <button id="btnRangeStepUp" type="button" class="btn btn-ghost btn-sm">↑ 高一格</button>
+            </div>
+          </div>
+
           <div class="btn-row mt-12">
-            <button id="btnRangeScan" type="button" class="btn btn-primary btn-lg">开始测舒适音域（别扯脖子）</button>
+            <button id="btnRangeScan" type="button" class="btn btn-ghost">自由滑音采集（无引导）</button>
             <button id="btnRangeReset" type="button" class="btn btn-ghost">重置范围</button>
             <button id="btnRangeLock" type="button" class="btn btn-outline" disabled>锁存音域数据</button>
             <button id="btnRangeSaveOnly" type="button" class="btn btn-ghost" disabled>仅存音域到档案</button>
@@ -273,7 +299,7 @@
           <div class="card-head">
             <h2>你的舒适区 &amp; 降 Key 参考</h2>
           </div>
-          <p class="tip-text">闭嘴轻哼「嗯——」，从中间音先往下滑到发虚的最低音，再往上滑到<strong>脖子快开始发紧前</strong>就停。</p>
+          <p class="tip-text">闭嘴轻哼「嗯——」，跟着左边的参考音一格一格试，到<strong>快扯脖子前</strong>就点停。</p>
           <div class="range-pair">
             <div class="range-stat">
               <span class="muted-text">舒适最低音</span>
@@ -286,6 +312,7 @@
               <small id="rangeHighHz" class="mono">-- Hz</small>
             </div>
           </div>
+          <div id="rangeSpanSummary" class="range-span-tip">测完后这里会用大白话告诉你舒适区有多宽</div>
 
           <div class="song-advice">
             <h3>3 首梯队歌试唱参考 <small>以不扯脖子为准</small></h3>

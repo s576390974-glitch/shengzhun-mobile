@@ -881,7 +881,97 @@ input[type="text"]:focus {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+  margin-bottom: 10px;
+}
+
+.range-span-tip {
+  background: var(--fill-2);
+  color: var(--text-2);
+  border-radius: 12px;
+  padding: 8px 12px;
+  font-size: 12px;
   margin-bottom: 14px;
+  line-height: 1.45;
+}
+
+.range-guide-box {
+  background: var(--canvas-bg);
+  border: 0.5px solid var(--hairline);
+  border-radius: 16px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.range-guide-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.range-guide-current {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--fill-2);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.range-guide-note-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.range-guide-note {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--gold);
+  letter-spacing: -0.2px;
+}
+
+.range-guide-rel {
+  font-size: 12px;
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.range-guide-feedback {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.range-guide-main-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.range-guide-main-row .btn {
+  flex: 1 1 200px;
+}
+
+.range-step-row {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr 1fr;
+  gap: 8px;
+}
+
+.range-step-row .btn {
+  min-height: 40px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  padding: 6px 8px;
+  white-space: nowrap;
 }
 
 .range-stat {
@@ -1731,6 +1821,30 @@ input[type="text"]:focus {
 
   .advice-list em {
     text-align: left;
+  }
+
+  .range-guide-box {
+    padding: 12px;
+    gap: 9px;
+  }
+
+  .range-guide-current {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+
+  .range-guide-main-row {
+    flex-direction: column;
+  }
+
+  .range-guide-main-row .btn {
+    flex: none;
+    width: 100%;
+  }
+
+  .range-step-row .btn {
+    min-height: 42px;
   }
 
   .footer-bar {

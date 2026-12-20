@@ -9,6 +9,8 @@
   const LOCAL_HISTORY_KEY = "shengzhun_history_v1";
   const LOCAL_THEME_KEY = "shengzhun_theme_v1";
   const MAX_LOCAL_HISTORY = 50;
+  const RANGE_SCALE = [40, 41, 43, 45, 47, 48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72];
+  const RANGE_START_IDX = 9; // G3 (低5·Sol / 196Hz) 男声舒适说话中间起点
   const WARMUP_STEPS = [
     { start: 0, end: 10, badge: "第 1 段 · 轻轻叹气", text: "像累了一天轻叹口气「哈——」，下巴和肩膀放沉，别压嗓子" },
     { start: 10, end: 20, badge: "第 2 段 · 闭嘴轻哼", text: "嘴唇轻合发「嗯——」，感觉鼻梁和上唇微微发麻就行，别硬顶" },
@@ -73,7 +75,7 @@
     breathHistory: [],
     breathTimerId: null,
 
-    // Tab 2: 舒适音域
+    // Tab 2: 舒适音域 & 带唱试音阶向导
     rangeScanning: false,
     rangeMinMidi: null,
     rangeMaxMidi: null,
@@ -82,6 +84,17 @@
     lockedRange: null,
     rangeStableFrames: [],
     rangeCurve: [],
+    rangeGuide: {
+      active: false,
+      dir: "idle", // idle | down | up | done
+      scaleIdx: RANGE_START_IDX,
+      targetMidi: RANGE_SCALE[RANGE_START_IDX],
+      listenAfterMs: 0,
+      holdFrames: 0,
+      requiredFrames: 6,
+      stepTimerId: null,
+      showTargetLine: false
+    },
 
     // Tab 3: 练音准 & 录干声
     recordCurve: [],
@@ -364,6 +377,9 @@
     }
     if (state.ear.active) {
       stopEarChallenge();
+    }
+    if (state.rangeGuide.active) {
+      stopRangeGuide(false);
     }
     if (state.processorNode) {
       state.processorNode.disconnect();
@@ -741,6 +757,10 @@
       processRangeFrame(noteInfo);
     }
 
+    if (state.rangeGuide.active) {
+      processRangeGuideFrame(noteInfo);
+    }
+
     if (state.ear.active && state.ear.phase === "listening") {
       processEarFrame(noteInfo);
     }
@@ -926,8 +946,221 @@
     $("breathSaveMsg").textContent = `已锁存气息成绩：${state.lockedBreathSec} 秒${tip}`;
   }
 
-  // Tab 2: 舒适音域
+  // Tab 2: 舒适音域 & 带唱试音阶向导（大白话 + 防外放自激）
+  function formatRangePlainShort(midi) {
+    const info = freqToNoteInfo(midiToFreq(midi));
+    if (!info) return "--";
+    return noteToPlain(info.note);
+  }
+
+  function formatRangeRel(idx) {
+    if (idx === RANGE_START_IDX) return "中音起点（舒适说话位）";
+    if (idx < RANGE_START_IDX) return `比起点低 ${RANGE_START_IDX - idx} 格`;
+    return `比起点高 ${idx - RANGE_START_IDX} 格`;
+  }
+
+  function describeRangeSpan(minMidi, maxMidi) {
+    const semitones = Math.max(0, maxMidi - minMidi);
+    const steps = RANGE_SCALE.filter((m) => m >= minMidi && m <= maxMidi).length;
+    if (semitones < 8) {
+      return `已测舒适跨度：约 ${steps} 格白键（${semitones} 个半音）· 继续往下和往上多探两格更准`;
+    }
+    if (semitones < 14) {
+      return `已测舒适跨度：约 ${steps} 格白键（${semitones} 个半音）· 大多数流行主歌够用`;
+    }
+    if (semitones < 20) {
+      return `已测舒适跨度：约 ${steps} 格白键（${semitones} 个半音）· 很够唱了，流行歌基本拿捏`;
+    }
+    return `已测舒适跨度：约 ${steps} 格白键（${semitones} 个半音）· 舒适区非常宽，重点打磨稳度和音色`;
+  }
+
+  function updateRangeGuideDisplay() {
+    const g = state.rangeGuide;
+    const noteEl = $("rangeGuideNote");
+    const relEl = $("rangeGuideRel");
+    if (noteEl) noteEl.textContent = formatRangePlainShort(g.targetMidi);
+    if (relEl) relEl.textContent = formatRangeRel(g.scaleIdx);
+  }
+
+  function recordRangeMidi(midi, hzVal) {
+    const freq = hzVal || midiToFreq(midi);
+    if (state.rangeMinMidi === null || midi < state.rangeMinMidi) {
+      state.rangeMinMidi = midi;
+      state.rangeMinHz = freq;
+    }
+    if (state.rangeMaxMidi === null || midi > state.rangeMaxMidi) {
+      state.rangeMaxMidi = midi;
+      state.rangeMaxHz = freq;
+    }
+    renderRangeOutputs();
+  }
+
+  function playRangeStepTone(idx, autoStartListening) {
+    const g = state.rangeGuide;
+    clearTimeout(g.stepTimerId);
+    const clamped = Math.max(0, Math.min(RANGE_SCALE.length - 1, idx));
+    g.scaleIdx = clamped;
+    g.targetMidi = RANGE_SCALE[clamped];
+    g.showTargetLine = true;
+    g.holdFrames = 0;
+    updateRangeGuideDisplay();
+    $("rangeGuideHoldFill").style.width = "0%";
+
+    playPureTone(g.targetMidi, 1.1);
+
+    if (autoStartListening) {
+      // 播音 1.1s + 余音缓冲 0.35s 内严禁判定，防手机外放自激误跳
+      g.listenAfterMs = performance.now() + 1450;
+      $("rangeGuideFeedback").textContent = "先听清这一声（1 秒后跟哼「嗯——」）…";
+      g.stepTimerId = setTimeout(() => {
+        if (g.active && g.dir !== "done" && g.dir !== "idle") {
+          $("rangeGuideFeedback").textContent = "现在跟着轻哼「嗯——」，让绿线贴近橙色线";
+        }
+      }, 1460);
+    } else {
+      $("rangeGuideFeedback").textContent = `已播放「${formatRangePlainShort(g.targetMidi)}」参考音（${formatRangeRel(clamped)}）`;
+    }
+  }
+
+  function stopRangeGuide(completed) {
+    const g = state.rangeGuide;
+    clearTimeout(g.stepTimerId);
+    g.active = false;
+    g.listenAfterMs = 0;
+    g.holdFrames = 0;
+    $("rangeGuideHoldTrack").classList.add("hidden");
+    $("rangeGuideHoldFill").style.width = "0%";
+    $("btnRangeSwitchDir").classList.add("hidden");
+    $("btnRangeGuideStart").textContent = completed ? "重新带唱测音域" : "开始带唱测音域（自动递进）";
+    $("btnRangeGuideStart").className = "btn btn-primary btn-lg";
+    if (completed) {
+      g.dir = "done";
+      state.rangeScanning = false;
+      $("btnRangeScan").textContent = "自由滑音采集（无引导）";
+      $("btnRangeScan").className = "btn btn-ghost";
+      $("rangeGuideStepBadge").textContent = "测量完成 ✓";
+      $("rangeGuideStepBadge").className = "badge badge-ok";
+      if (state.rangeMinMidi !== null && state.rangeMaxMidi !== null) {
+        lockRangeScore();
+        $("rangeGuideFeedback").textContent = "已自动锁存你的舒适音域，右边看降 Key 参考";
+      } else {
+        $("rangeGuideFeedback").textContent = "暂未录入稳定音高，可以重新带唱或点「↓ / ↑」手动试";
+      }
+      playWarmupChime(659.25);
+    } else {
+      g.dir = "idle";
+      $("rangeGuideStepBadge").textContent = "共 2 步：先探低音 → 再探高音";
+      $("rangeGuideStepBadge").className = "badge badge-gold";
+      $("rangeGuideFeedback").textContent = "点上方开始，听完 1 声就轻哼「嗯——」";
+    }
+  }
+
+  async function startRangeGuide() {
+    if (state.rangeGuide.active) {
+      stopRangeGuide(false);
+      return;
+    }
+    if (!state.demoMode && !state.micActive) {
+      await startMicrophone(true);
+      if (!state.micActive) return;
+    }
+    resetRangeScan();
+    const g = state.rangeGuide;
+    g.active = true;
+    g.dir = "down";
+    g.scaleIdx = RANGE_START_IDX;
+    state.rangeScanning = true;
+    $("btnRangeScan").textContent = "暂停自由采集";
+    $("btnRangeScan").className = "btn btn-ghost";
+    $("btnRangeGuideStart").textContent = "停止向导";
+    $("btnRangeGuideStart").className = "btn btn-danger btn-lg";
+    $("btnRangeSwitchDir").classList.remove("hidden");
+    $("btnRangeSwitchDir").textContent = "下不去了，改测高音 ↑";
+    $("rangeGuideHoldTrack").classList.remove("hidden");
+    $("rangeGuideStepBadge").textContent = "第 1 步 · 往下探最低音（别压嗓）";
+    $("rangeGuideStepBadge").className = "badge badge-gold";
+    playRangeStepTone(RANGE_START_IDX, true);
+  }
+
+  function switchRangeGuideDir() {
+    const g = state.rangeGuide;
+    if (!g.active) return;
+    if (g.dir === "down") {
+      g.dir = "up";
+      $("rangeGuideStepBadge").textContent = "第 2 步 · 往上探最高音（别扯脖子）";
+      $("rangeGuideStepBadge").className = "badge badge-gold";
+      $("btnRangeSwitchDir").textContent = "快扯嗓了，完成测音域 ✓";
+      const nextIdx = Math.min(RANGE_SCALE.length - 1, RANGE_START_IDX + 1);
+      playRangeStepTone(nextIdx, true);
+    } else {
+      stopRangeGuide(true);
+    }
+  }
+
+  function stepRangeManual(delta) {
+    const g = state.rangeGuide;
+    const nextIdx = Math.max(0, Math.min(RANGE_SCALE.length - 1, g.scaleIdx + delta));
+    playRangeStepTone(nextIdx, g.active);
+  }
+
+  function processRangeGuideFrame(noteInfo) {
+    const g = state.rangeGuide;
+    if (!g.active || g.dir === "idle" || g.dir === "done") return;
+    if (performance.now() < g.listenAfterMs) return;
+
+    if (!noteInfo) {
+      g.holdFrames = Math.max(0, g.holdFrames - 1);
+      $("rangeGuideHoldFill").style.width = `${Math.round((g.holdFrames / g.requiredFrames) * 100)}%`;
+      return;
+    }
+
+    const diffCents = Math.round((noteInfo.midiFloat - g.targetMidi) * 100);
+    if (Math.abs(diffCents) <= 55) {
+      g.holdFrames += 1;
+      $("rangeGuideFeedback").textContent = "稳住了！再保持一下就自动下一格…";
+    } else if (diffCents < -55) {
+      g.holdFrames = Math.max(0, g.holdFrames - 1);
+      $("rangeGuideFeedback").textContent = "稍微偏低，声音往上抬一点 ↑";
+    } else {
+      g.holdFrames = Math.max(0, g.holdFrames - 1);
+      $("rangeGuideFeedback").textContent = "稍微偏高，放松往下放一点 ↓";
+    }
+
+    const pct = Math.min(100, Math.round((g.holdFrames / g.requiredFrames) * 100));
+    $("rangeGuideHoldFill").style.width = `${pct}%`;
+
+    if (g.holdFrames >= g.requiredFrames) {
+      recordRangeMidi(g.targetMidi, midiToFreq(g.targetMidi));
+      playWarmupChime(880);
+      $("rangeGuideFeedback").textContent = `「${formatRangePlainShort(g.targetMidi)}」唱到了 ✓，准备下一格…`;
+      // 暂锁判定避免连跳
+      g.listenAfterMs = performance.now() + 999999;
+      clearTimeout(g.stepTimerId);
+      g.stepTimerId = setTimeout(() => {
+        if (!g.active) return;
+        if (g.dir === "down") {
+          if (g.scaleIdx <= 0) {
+            switchRangeGuideDir();
+          } else {
+            playRangeStepTone(g.scaleIdx - 1, true);
+          }
+        } else if (g.dir === "up") {
+          if (g.scaleIdx >= RANGE_SCALE.length - 1) {
+            stopRangeGuide(true);
+          } else {
+            playRangeStepTone(g.scaleIdx + 1, true);
+          }
+        }
+      }, 650);
+    }
+  }
+
   function processRangeFrame(noteInfo) {
+    // 带唱播音与防自激缓冲期内不计入最低/最高音，防止外放参考音污染结果
+    if (state.rangeGuide.active && performance.now() < state.rangeGuide.listenAfterMs) {
+      state.rangeStableFrames = [];
+      return;
+    }
     if (!noteInfo) {
       state.rangeStableFrames = [];
       return;
@@ -944,25 +1177,19 @@
       const spread = Math.max(...midis) - Math.min(...midis);
       if (spread <= 1) {
         const rep = state.rangeStableFrames[state.rangeStableFrames.length - 1];
-        if (state.rangeMinMidi === null || rep.midi < state.rangeMinMidi) {
-          state.rangeMinMidi = rep.midi;
-          state.rangeMinHz = rep.freq;
-        }
-        if (state.rangeMaxMidi === null || rep.midi > state.rangeMaxMidi) {
-          state.rangeMaxMidi = rep.midi;
-          state.rangeMaxHz = rep.freq;
-        }
-        renderRangeOutputs();
+        recordRangeMidi(rep.midi, rep.freq);
       }
     }
   }
 
   function renderRangeOutputs() {
+    const spanEl = $("rangeSpanSummary");
     if (state.rangeMinMidi === null || state.rangeMaxMidi === null) {
       $("rangeLowOut").textContent = "--";
       $("rangeLowHz").textContent = "-- Hz";
       $("rangeHighOut").textContent = "--";
       $("rangeHighHz").textContent = "-- Hz";
+      if (spanEl) spanEl.textContent = "测完后这里会用大白话告诉你舒适区有多宽";
       return;
     }
     const lowInfo = freqToNoteInfo(midiToFreq(state.rangeMinMidi));
@@ -971,6 +1198,7 @@
     $("rangeLowHz").textContent = `${lowInfo.note} · ${state.rangeMinHz.toFixed(1)} Hz`;
     $("rangeHighOut").textContent = noteToPlain(highInfo.note);
     $("rangeHighHz").textContent = `${highInfo.note} · ${state.rangeMaxHz.toFixed(1)} Hz`;
+    if (spanEl) spanEl.textContent = describeRangeSpan(state.rangeMinMidi, state.rangeMaxMidi);
     $("btnRangeLock").disabled = false;
     $("btnRangeSaveOnly").disabled = false;
     updateSongAdvice(state.rangeMaxMidi);
@@ -1013,16 +1241,19 @@
     }
     state.rangeScanning = !state.rangeScanning;
     if (state.rangeScanning) {
-      $("btnRangeScan").textContent = "暂停音域采集";
-      $("btnRangeScan").className = "btn btn-danger btn-lg";
+      $("btnRangeScan").textContent = "暂停自由采集";
+      $("btnRangeScan").className = "btn btn-danger";
       $("rangeSaveMsg").textContent = "";
     } else {
-      $("btnRangeScan").textContent = "继续测舒适音域";
-      $("btnRangeScan").className = "btn btn-primary btn-lg";
+      $("btnRangeScan").textContent = "自由滑音采集（无引导）";
+      $("btnRangeScan").className = "btn btn-ghost";
     }
   }
 
   function resetRangeScan() {
+    if (state.rangeGuide.active) {
+      stopRangeGuide(false);
+    }
     state.rangeMinMidi = null;
     state.rangeMaxMidi = null;
     state.rangeMinHz = null;
@@ -1904,15 +2135,90 @@
     ctx.restore();
   }
 
+  function drawRangePlainGrid(ctx, w, h, minMidi, maxMidi) {
+    const pal = getCanvasTheme();
+    const leftPad = getGridLeftPad(w);
+    const gridNotes = [40, 43, 48, 52, 55, 60, 64, 67, 72];
+    ctx.font = w < 460 ? '10px -apple-system, PingFang SC, sans-serif' : '11px -apple-system, PingFang SC, sans-serif';
+    ctx.textAlign = "left";
+
+    gridNotes.forEach((m) => {
+      if (m < minMidi || m > maxMidi) return;
+      const y = h - ((m - minMidi) / (maxMidi - minMidi)) * (h - 24) - 12;
+      ctx.strokeStyle = m === 60 ? pal.midC : pal.grid;
+      ctx.lineWidth = m === 60 ? 1.3 : 1;
+      ctx.beginPath();
+      ctx.moveTo(leftPad - 4, y);
+      ctx.lineTo(w - 6, y);
+      ctx.stroke();
+
+      const label = m <= 40 ? "极低音" : m === 43 ? "极低5" : formatRangePlainShort(m);
+      ctx.fillStyle = m === 60 ? pal.labelC4 : pal.label;
+      ctx.fillText(label, 6, y + 3.5);
+    });
+  }
+
   function drawRangeCanvas() {
     const sized = syncCanvasSize($("rangeCanvas"));
     if (!sized) return;
     const { ctx, w, h } = sized;
+    const pal = getCanvasTheme();
     ctx.clearRect(0, 0, w, h);
 
-    const minMidi = 36;
-    const maxMidi = 84;
-    drawPitchGrid(ctx, w, h, minMidi, maxMidi);
+    // 聚焦人声实用区（不再用 4 个八度把声音压扁）
+    const minMidi = Math.min(40, (state.rangeMinMidi ?? 48) - 2);
+    const maxMidi = Math.max(72, (state.rangeMaxMidi ?? 64) + 2);
+    const leftPad = getGridLeftPad(w);
+    drawRangePlainGrid(ctx, w, h, minMidi, maxMidi);
+
+    // 画出当前跟唱目标音 ±50 音分柔和达标带 + 橙色虚线 + 目标小标签
+    if (state.rangeGuide.showTargetLine || state.demoMode) {
+      const m = state.rangeGuide.targetMidi;
+      const toY = (midiVal) => h - ((midiVal - minMidi) / (maxMidi - minMidi)) * (h - 24) - 12;
+      const y = toY(m);
+      const yTop = toY(m + 0.55);
+      const yBot = toY(m - 0.55);
+      ctx.save();
+      ctx.fillStyle = pal.band;
+      ctx.fillRect(leftPad, Math.min(yTop, yBot), w - leftPad - 8, Math.abs(yBot - yTop));
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = pal.target;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(leftPad, y);
+      ctx.lineTo(w - 8, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const tagTxt = `目标：${formatRangePlainShort(m)}`;
+      ctx.font = "600 10.5px -apple-system, PingFang SC, sans-serif";
+      const tw = ctx.measureText(tagTxt).width + 14;
+      const tx = w - tw - 10;
+      const ty = Math.max(6, Math.min(h - 24, y - 22));
+      strokeRoundedRect(ctx, tx, ty, tw, 18, 9);
+      ctx.fillStyle = pal.target;
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+      ctx.fillText(tagTxt, tx + tw / 2, ty + 12.5);
+      ctx.restore();
+    }
+
+    const hasCurve = state.rangeCurve && state.rangeCurve.some((p) => p !== null);
+    if (!hasCurve && (state.rangeGuide.active || state.rangeGuide.showTargetLine)) {
+      ctx.save();
+      ctx.fillStyle = pal.hint;
+      ctx.font = w < 460 ? "11.5px -apple-system, PingFang SC, sans-serif" : "12px -apple-system, PingFang SC, sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(
+        state.rangeGuide.active ? "听完 1 声后跟着橙线轻哼「嗯——」" : "点「开始带唱测音域」跟着橙线哼",
+        leftPad + 6,
+        20
+      );
+      ctx.restore();
+      return;
+    }
+
     drawCurve(
       ctx,
       w,
@@ -1920,8 +2226,8 @@
       state.rangeCurve,
       minMidi,
       maxMidi,
-      "开启上方按钮后，哼出低音到高音，音高线会在这里画出",
-      "点下方开始按钮，哼出低音到高音"
+      "点下方「开始带唱测音域」，跟着橙色参考线轻哼",
+      "点下方开始，跟着橙色线轻哼"
     );
   }
 
@@ -2052,6 +2358,10 @@
     state.rangeMaxHz = midiToFreq(64);
     state.lockedRange = { low_note: "C3", high_note: "E4", low_hz: 130.8, high_hz: 329.6 };
     $("stripRange").textContent = `${noteToPlain("C3")} ~ ${noteToPlain("E4")}`;
+    state.rangeGuide.scaleIdx = RANGE_START_IDX;
+    state.rangeGuide.targetMidi = RANGE_SCALE[RANGE_START_IDX];
+    state.rangeGuide.showTargetLine = true;
+    updateRangeGuideDisplay();
     renderRangeOutputs();
     for (let i = 0; i < 110; i++) {
       state.rangeCurve.push(48 + Math.sin(i * 0.05) * 8 + 8);
@@ -2114,6 +2424,11 @@
     $("btnBreathLock").addEventListener("click", lockBreathScore);
     $("btnBreathSaveOnly").addEventListener("click", () => saveCheckupOnly($("breathSaveMsg")));
 
+    $("btnRangeGuideStart").addEventListener("click", startRangeGuide);
+    $("btnRangeSwitchDir").addEventListener("click", switchRangeGuideDir);
+    $("btnRangeStepDown").addEventListener("click", () => stepRangeManual(-1));
+    $("btnRangeReplay").addEventListener("click", () => stepRangeManual(0));
+    $("btnRangeStepUp").addEventListener("click", () => stepRangeManual(1));
     $("btnRangeScan").addEventListener("click", toggleRangeScan);
     $("btnRangeReset").addEventListener("click", resetRangeScan);
     $("btnRangeLock").addEventListener("click", lockRangeScore);

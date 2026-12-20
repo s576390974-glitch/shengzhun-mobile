@@ -8,6 +8,16 @@
   const LOCAL_BASELINE_KEY = "shengzhun_baseline_v1";
   const LOCAL_HISTORY_KEY = "shengzhun_history_v1";
   const MAX_LOCAL_HISTORY = 50;
+  const WARMUP_STEPS = [
+    { start: 0, end: 10, badge: "第 1 段 · 轻轻叹气", text: "像累了一天轻叹口气「哈——」，下巴和肩膀放沉，别压嗓子" },
+    { start: 10, end: 20, badge: "第 2 段 · 闭嘴轻哼", text: "嘴唇轻合发「嗯——」，感觉鼻梁和上唇微微发麻就行，别硬顶" },
+    { start: 20, end: 30, badge: "第 3 段 · 说话位置", text: "用轻快「自言自语」的语气念「今天挺好」，找到不费嗓子的自然位" }
+  ];
+  const SONG_CUES = {
+    xiaochou: "入歌：先轻叹口气，用「自言自语」的松弛位置轻吐进主歌",
+    shinian: "入歌：主歌像贴近聊天收着唱，副歌靠情绪自然推上去，别挤喉",
+    qingtian: "入歌：位置稍靠前带轻快说话感，副歌松喉稳住别硬喊"
+  };
   const REF_KEYS = [
     { note: "C3", midi: 48 },
     { note: "D3", midi: 50 },
@@ -41,10 +51,18 @@
     ringBuffer: new Float32Array(2048),
     ringFill: 0,
     medianBuf: [],
+    clarityBuf: [],
     liveRms: 0,
     liveDb: -90,
     liveHz: null,
     liveNote: null,
+    liveSolidity: { text: "声质：待发声", cls: "badge-muted" },
+
+    // Tab 1: 30 秒松喉开嗓引导
+    warmupRunning: false,
+    warmupStartMs: 0,
+    warmupStageIdx: -1,
+    warmupTimerId: null,
 
     // Tab 1: 气息计时
     breathRunning: false,
@@ -82,6 +100,19 @@
     metroRunning: false,
     metroBpm: 76,
     metroTimerId: null,
+
+    // Tab 3: 听音抓准（盲听 5 题）
+    ear: {
+      active: false,
+      phase: "idle", // idle | playing | listening | reveal | summary
+      total: 5,
+      index: 0,
+      targetMidi: null,
+      holdFrames: [],
+      requiredFrames: 14,
+      scores: [],
+      phaseTimerId: null
+    },
 
     recordingsDir: "recordings\\"
   };
@@ -171,35 +202,43 @@
     $("aiMicBanner").classList.toggle("hidden", !warn);
   }
 
-  // YIN 音高检测：窗口 W=1024，频率范围 65Hz~1050Hz，阈值 0.15
+  // YIN 音高检测：窗口 W=1024，频率范围 65Hz~1050Hz，阈值 0.15，同时返回周期清晰度指标
   function detectPitchYIN(samples2048, sampleRate) {
     const W = 1024;
     let sumSq = 0;
+    let peak = 0;
     for (let i = 0; i < W; i++) {
       const v = samples2048[i];
       sumSq += v * v;
+      const av = Math.abs(v);
+      if (av > peak) peak = av;
     }
     const rms = Math.sqrt(sumSq / W);
-    if (rms < 0.008) {
-      return null;
+    if (rms < 0.006) {
+      return { freq: null, cmndf: 1.0, minCmndf: 1.0, rms, peak };
     }
 
     const tauMin = Math.max(2, Math.floor(sampleRate / 1050));
     const tauMax = Math.min(W - 2, Math.floor(sampleRate / 65));
-    const diff = new Float32Array(tauMax + 1);
     const cmndf = new Float32Array(tauMax + 1);
     cmndf[0] = 1.0;
 
     let runningSum = 0;
+    let minCmndf = 1.0;
     for (let tau = 1; tau <= tauMax; tau++) {
       let d = 0;
       for (let j = 0; j < W; j++) {
         const delta = samples2048[j] - samples2048[j + tau];
         d += delta * delta;
       }
-      diff[tau] = d;
       runningSum += d;
-      cmndf[tau] = runningSum > 0 ? (d * tau) / runningSum : 1.0;
+      const val = runningSum > 0 ? (d * tau) / runningSum : 1.0;
+      cmndf[tau] = val;
+      if (tau >= tauMin && val < minCmndf) minCmndf = val;
+    }
+
+    if (rms < 0.008) {
+      return { freq: null, cmndf: 1.0, minCmndf, rms, peak };
     }
 
     let tauEstimate = -1;
@@ -214,7 +253,7 @@
     }
 
     if (tauEstimate === -1) {
-      return null;
+      return { freq: null, cmndf: 1.0, minCmndf, rms, peak };
     }
 
     let betterTau = tauEstimate;
@@ -233,8 +272,37 @@
     }
 
     const freq = sampleRate / betterTau;
-    if (freq < 65 || freq > 1050) return null;
-    return freq;
+    if (freq < 65 || freq > 1050) {
+      return { freq: null, cmndf: 1.0, minCmndf, rms, peak };
+    }
+    return { freq, cmndf: cmndf[tauEstimate], minCmndf, rms, peak };
+  }
+
+  // 纯本地声学估算「实心稳 / 偏虚 / 偏冲」，仅作练习参考，非医学诊断
+  function evaluateVoiceSolidity(rms, db, peak, yinRes) {
+    if (db < -48 || rms < 0.006) {
+      state.clarityBuf = [];
+      return { text: "声质：待发声", cls: "badge-muted" };
+    }
+    if (db >= -8 || peak >= 0.92) {
+      return { text: "偏冲/防硬喊（参考）", cls: "badge-danger" };
+    }
+    if (yinRes && yinRes.freq) {
+      state.clarityBuf.push(yinRes.cmndf);
+      if (state.clarityBuf.length > 5) state.clarityBuf.shift();
+      const avgC = state.clarityBuf.reduce((a, b) => a + b, 0) / state.clarityBuf.length;
+      if (avgC <= 0.08 && db >= -34) {
+        return { text: "实心稳（参考）", cls: "badge-ok" };
+      }
+      if (avgC > 0.11 || db < -34) {
+        return { text: "偏虚/气偏散（参考）", cls: "badge-warn" };
+      }
+      return { text: "较自然（参考）", cls: "badge-gold" };
+    }
+    if (db >= -40 && (!yinRes || yinRes.minCmndf >= 0.2)) {
+      return { text: "偏虚/漏气多（参考）", cls: "badge-warn" };
+    }
+    return { text: "较自然（参考）", cls: "badge-gold" };
   }
 
   function smoothPitch(rawFreq) {
@@ -292,6 +360,9 @@
   async function stopMicrophone() {
     if (state.recording) {
       stopRecording();
+    }
+    if (state.ear.active) {
+      stopEarChallenge();
     }
     if (state.processorNode) {
       state.processorNode.disconnect();
@@ -554,12 +625,14 @@
       state.ringBuffer.set(input, 2048 - len);
     }
 
-    const rawFreq = detectPitchYIN(state.ringBuffer, state.sampleRate);
+    const yinRes = detectPitchYIN(state.ringBuffer, state.sampleRate);
+    const rawFreq = yinRes ? yinRes.freq : null;
     const freq = smoothPitch(rawFreq);
     const noteInfo = freqToNoteInfo(freq);
 
     state.liveHz = freq;
     state.liveNote = noteInfo;
+    state.liveSolidity = evaluateVoiceSolidity(yinRes.rms, db, yinRes.peak, yinRes);
 
     if (state.breathRunning) {
       state.breathHistory.push(Math.min(1, rms * 10));
@@ -568,6 +641,10 @@
 
     if (state.rangeScanning) {
       processRangeFrame(noteInfo);
+    }
+
+    if (state.ear.active && state.ear.phase === "listening") {
+      processEarFrame(noteInfo);
     }
 
     if (state.activeTab === "record" || state.recording) {
@@ -586,6 +663,7 @@
     $("meterFill").style.width = `${pct.toFixed(0)}%`;
     $("meterDb").textContent = `${state.liveDb} dB`;
 
+    const isEarBlind = state.ear.active && (state.ear.phase === "playing" || state.ear.phase === "listening");
     const notePlain = state.liveNote ? noteToPlain(state.liveNote.note) : "--";
     const noteWithCode = state.liveNote ? noteToPlainWithCode(state.liveNote.note) : "--";
     const rangeSub = state.liveNote ? `${state.liveNote.note} · ${state.liveNote.freq.toFixed(1)} Hz` : "-- Hz";
@@ -593,8 +671,20 @@
 
     $("rangeLiveNote").textContent = notePlain;
     $("rangeLiveHz").textContent = rangeSub;
-    $("recLiveNote").textContent = noteWithCode;
-    $("recLiveHz").textContent = hzTxt;
+    $("recLiveNote").textContent = isEarBlind ? "盲听中..." : noteWithCode;
+    $("recLiveHz").textContent = isEarBlind ? "-- Hz" : hzTxt;
+
+    const sol = state.liveSolidity || { text: "声质：待发声", cls: "badge-muted" };
+    const rSol = $("rangeSolidityBadge");
+    if (rSol) {
+      rSol.textContent = sol.text;
+      rSol.className = `badge ${sol.cls} solidity-badge`;
+    }
+    const cSol = $("recSolidityBadge");
+    if (cSol) {
+      cSol.textContent = sol.text;
+      cSol.className = `badge ${sol.cls} solidity-badge`;
+    }
 
     if (state.liveNote) {
       const c = state.liveNote.cents;
@@ -609,6 +699,82 @@
       $("rangeCentsPointer").style.left = "50%";
       $("rangeCentsPointer").style.background = "var(--muted)";
     }
+  }
+
+  // Tab 1: 30 秒松喉开嗓引导
+  function playWarmupChime(freq) {
+    try {
+      const ctx = ensureAudioCtx();
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.11, now + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.3);
+    } catch (_) {}
+  }
+
+  function stopWarmup(completed) {
+    state.warmupRunning = false;
+    state.warmupStageIdx = -1;
+    clearInterval(state.warmupTimerId);
+    $("btnWarmupToggle").textContent = completed ? "再做一遍 30 秒" : "开始 30 秒引导";
+    $("btnWarmupToggle").className = "btn btn-outline btn-sm";
+    if (completed) {
+      $("warmupTimer").textContent = "完成";
+      $("warmupStageBadge").textContent = "已松喉 ✓";
+      $("warmupStageBadge").className = "badge badge-ok";
+      $("warmupStepText").textContent = "准备好了！接下来测「嘶音」气息或直接去「练音准」更容易稳住。";
+      $("warmupProgressFill").style.width = "100%";
+      playWarmupChime(659.25);
+    } else {
+      $("warmupTimer").textContent = "30s";
+      $("warmupStageBadge").textContent = "叹气 → 轻哼 → 说话位";
+      $("warmupStageBadge").className = "badge badge-gold";
+      $("warmupStepText").textContent = "唱前花 30 秒把喉咙松开，再测气息或练音准不容易挤卡";
+      $("warmupProgressFill").style.width = "0%";
+    }
+  }
+
+  function toggleWarmup() {
+    if (state.warmupRunning) {
+      stopWarmup(false);
+      return;
+    }
+    state.warmupRunning = true;
+    state.warmupStartMs = performance.now();
+    state.warmupStageIdx = -1;
+    $("btnWarmupToggle").textContent = "停止引导";
+    $("btnWarmupToggle").className = "btn btn-danger btn-sm";
+    clearInterval(state.warmupTimerId);
+
+    const tick = () => {
+      const elapsed = (performance.now() - state.warmupStartMs) / 1000;
+      if (elapsed >= 30) {
+        stopWarmup(true);
+        return;
+      }
+      const left = Math.ceil(30 - elapsed);
+      $("warmupTimer").textContent = `${left}s`;
+      $("warmupProgressFill").style.width = `${((elapsed / 30) * 100).toFixed(1)}%`;
+      const idx = Math.min(WARMUP_STEPS.length - 1, Math.floor(elapsed / 10));
+      if (idx !== state.warmupStageIdx) {
+        state.warmupStageIdx = idx;
+        const st = WARMUP_STEPS[idx];
+        $("warmupStageBadge").textContent = st.badge;
+        $("warmupStageBadge").className = "badge badge-gold";
+        $("warmupStepText").textContent = st.text;
+        playWarmupChime(idx === 0 ? 392 : idx === 1 ? 440 : 523.25);
+      }
+    };
+    tick();
+    state.warmupTimerId = setInterval(tick, 100);
   }
 
   // Tab 1: 气息底盘
@@ -728,9 +894,18 @@
       : "建议降 2 个 Key 起步，副歌轻松不破音";
 
     list.innerHTML = `
-      <li><span>1 号《消愁》</span><em>${c1}</em></li>
-      <li><span>2 号《十年》</span><em>${c2}</em></li>
-      <li><span>3 号《晴天》</span><em>${c3}</em></li>
+      <li>
+        <div class="advice-top"><span>1 号《消愁》</span><em>${c1}</em></div>
+        <div class="song-cue">${SONG_CUES.xiaochou}</div>
+      </li>
+      <li>
+        <div class="advice-top"><span>2 号《十年》</span><em>${c2}</em></div>
+        <div class="song-cue">${SONG_CUES.shinian}</div>
+      </li>
+      <li>
+        <div class="advice-top"><span>3 号《晴天》</span><em>${c3}</em></div>
+        <div class="song-cue">${SONG_CUES.qingtian}</div>
+      </li>
     `;
   }
 
@@ -808,7 +983,7 @@
     return state.audioCtx;
   }
 
-  function playReferenceTone(midi, btnEl) {
+  function playPureTone(midi, durationSec = 1.2) {
     const ctx = ensureAudioCtx();
     const now = ctx.currentTime;
     const freq = midiToFreq(midi);
@@ -823,15 +998,20 @@
 
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.exponentialRampToValueAtTime(0.18, now + 0.04);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.2);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
 
     osc.connect(gain);
     sub.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
     sub.start(now);
-    osc.stop(now + 1.22);
-    sub.stop(now + 1.22);
+    osc.stop(now + durationSec + 0.02);
+    sub.stop(now + durationSec + 0.02);
+    return freq;
+  }
+
+  function playReferenceTone(midi, btnEl) {
+    const freq = playPureTone(midi, 1.2);
 
     document.querySelectorAll(".key-btn.active").forEach((b) => b.classList.remove("active"));
     btnEl.classList.add("active");
@@ -841,6 +1021,198 @@
     state.targetRefExpireAt = performance.now() + 4500;
     const noteName = freqToNoteInfo(freq).note;
     $("recTargetInfo").textContent = `目标参考线：${noteToPlainWithCode(noteName)} · ${freq.toFixed(1)} Hz`;
+  }
+
+  // Tab 3: 听音抓准（盲听 5 题练耳闭环）
+  function getEarNotePool() {
+    const natural = [48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67];
+    let lo = 48;
+    let hi = 60;
+    const rng = state.lockedRange && state.lockedRange.low_note && state.lockedRange.high_note
+      ? state.lockedRange
+      : (state.rangeMinMidi !== null && state.rangeMaxMidi !== null
+        ? {
+            low_note: freqToNoteInfo(midiToFreq(state.rangeMinMidi)).note,
+            high_note: freqToNoteInfo(midiToFreq(state.rangeMaxMidi)).note
+          }
+        : null);
+    if (rng) {
+      const parseMidi = (n) => {
+        const m = /^([A-G]#?)(-?\d+)$/.exec(String(n || "").trim());
+        if (!m) return null;
+        const idx = NOTE_NAMES.indexOf(m[1]);
+        return idx === -1 ? null : (Number(m[2]) + 1) * 12 + idx;
+      };
+      const pLo = parseMidi(rng.low_note);
+      const pHi = parseMidi(rng.high_note);
+      if (pLo !== null && pHi !== null && pHi - pLo >= 4) {
+        lo = Math.max(48, pLo + 1);
+        hi = Math.min(67, pHi - 1);
+      }
+    }
+    const pool = natural.filter((m) => m >= lo && m <= hi);
+    return pool.length >= 4 ? pool : [48, 50, 52, 53, 55, 57, 59, 60];
+  }
+
+  function renderEarLog() {
+    const host = $("earResultLog");
+    if (!state.ear.scores.length) {
+      host.classList.add("hidden");
+      host.innerHTML = "";
+      return;
+    }
+    host.classList.remove("hidden");
+    host.innerHTML = state.ear.scores.map((s, i) => {
+      const cls = s.score >= 100 ? "ok" : s.score >= 80 ? "gold" : s.score >= 50 ? "warn" : "danger";
+      const sign = s.centsDiff > 0 ? "+" : "";
+      return `<span class="ear-pill ${cls} mono">第${i + 1}题 ${noteToPlain(s.targetNote)} · ${sign}${s.centsDiff}音分 · ${s.score}分</span>`;
+    }).join("");
+  }
+
+  function stopEarChallenge() {
+    clearTimeout(state.ear.phaseTimerId);
+    state.ear.active = false;
+    state.ear.phase = "idle";
+    state.ear.targetMidi = null;
+    state.ear.holdFrames = [];
+    $("btnEarStart").textContent = "开始挑战";
+    $("btnEarStart").disabled = false;
+    $("btnEarReplay").classList.add("hidden");
+    $("btnEarStop").classList.add("hidden");
+    $("earHoldTrack").classList.add("hidden");
+    $("earHoldFill").style.width = "0%";
+    $("earProgress").textContent = "5 题/局";
+    if (!state.ear.scores.length) {
+      $("earPromptText").textContent = "随机播 1.2 秒标准音，先隐藏绿线靠耳朵哼稳 1.2 秒再揭晓音分";
+    }
+    updateLiveMeterUI();
+  }
+
+  function nextEarQuestion() {
+    clearTimeout(state.ear.phaseTimerId);
+    if (state.ear.index >= state.ear.total) {
+      state.ear.active = false;
+      state.ear.phase = "summary";
+      const avg = Math.round(state.ear.scores.reduce((a, x) => a + x.score, 0) / state.ear.scores.length);
+      const hit = state.ear.scores.filter((x) => Math.abs(x.centsDiff) <= 30).length;
+      $("earProgress").textContent = `完成 · 均分 ${avg}`;
+      $("earPromptText").textContent = `本局完成！平均 ${avg} 分 · ±30 音分命中 ${hit}/${state.ear.total} 题（点开始可再来一局）`;
+      $("btnEarStart").textContent = "再来一局";
+      $("btnEarStart").disabled = false;
+      $("btnEarReplay").classList.add("hidden");
+      $("btnEarStop").classList.add("hidden");
+      $("earHoldTrack").classList.add("hidden");
+      updateLiveMeterUI();
+      return;
+    }
+
+    const pool = getEarNotePool();
+    let pick = pool[Math.floor(Math.random() * pool.length)];
+    if (pool.length > 1 && pick === state.ear.targetMidi) {
+      pick = pool[(pool.indexOf(pick) + 1) % pool.length];
+    }
+    state.ear.targetMidi = pick;
+    state.ear.holdFrames = [];
+    state.ear.phase = "playing";
+    state.recordCurve = [];
+    $("earProgress").textContent = `第 ${state.ear.index + 1}/${state.ear.total} 题`;
+    $("earPromptText").textContent = "🎧 正在播放目标音（已隐藏绿线），听清后用「啊/嗯」轻哼跟稳 1.2 秒…";
+    $("earHoldTrack").classList.remove("hidden");
+    $("earHoldFill").style.width = "0%";
+    $("btnEarReplay").classList.remove("hidden");
+    $("recTargetInfo").textContent = "盲听挑战中：先隐藏参考线，用耳朵找音";
+
+    playPureTone(pick, 1.2);
+    updateLiveMeterUI();
+    state.ear.phaseTimerId = setTimeout(() => {
+      if (state.ear.active && state.ear.phase === "playing") {
+        state.ear.phase = "listening";
+        $("earPromptText").textContent = "现在开口轻哼目标音，稳住 1.2 秒自动揭晓偏差！";
+      }
+    }, 1250);
+  }
+
+  function replayEarQuestion() {
+    if (!state.ear.active || state.ear.targetMidi === null) return;
+    if (state.ear.phase === "reveal" || state.ear.phase === "summary") return;
+    state.ear.holdFrames = [];
+    $("earHoldFill").style.width = "0%";
+    state.ear.phase = "playing";
+    playPureTone(state.ear.targetMidi, 1.2);
+    clearTimeout(state.ear.phaseTimerId);
+    state.ear.phaseTimerId = setTimeout(() => {
+      if (state.ear.active && state.ear.phase === "playing") {
+        state.ear.phase = "listening";
+      }
+    }, 1250);
+  }
+
+  function processEarFrame(noteInfo) {
+    if (!noteInfo) {
+      if (state.ear.holdFrames.length > 0) state.ear.holdFrames.pop();
+      $("earHoldFill").style.width = `${Math.round((state.ear.holdFrames.length / state.ear.requiredFrames) * 100)}%`;
+      return;
+    }
+    const frames = state.ear.holdFrames;
+    if (frames.length > 0) {
+      const prev = frames[frames.length - 1];
+      if (Math.abs(noteInfo.midiFloat - prev.midiFloat) > 1.2) {
+        state.ear.holdFrames = [noteInfo];
+      } else {
+        frames.push(noteInfo);
+      }
+    } else {
+      frames.push(noteInfo);
+    }
+    const pct = Math.min(100, Math.round((state.ear.holdFrames.length / state.ear.requiredFrames) * 100));
+    $("earHoldFill").style.width = `${pct}%`;
+    if (state.ear.holdFrames.length >= state.ear.requiredFrames) {
+      revealEarAnswer();
+    }
+  }
+
+  function revealEarAnswer() {
+    state.ear.phase = "reveal";
+    const diffs = state.ear.holdFrames
+      .map((f) => Math.round((f.midiFloat - state.ear.targetMidi) * 100))
+      .sort((a, b) => a - b);
+    const medDiff = diffs[Math.floor(diffs.length / 2)] || 0;
+    const absD = Math.abs(medDiff);
+    const score = absD <= 15 ? 100 : absD <= 30 ? 80 : absD <= 55 ? 50 : 20;
+    const targetNote = freqToNoteInfo(midiToFreq(state.ear.targetMidi)).note;
+    const sign = medDiff > 0 ? "+" : "";
+    const tag = absD <= 15 ? "神准！" : absD <= 30 ? "合格过关" : medDiff > 0 ? "略偏高" : "略偏低";
+
+    state.ear.scores.push({ targetNote, centsDiff: medDiff, score });
+    renderEarLog();
+
+    state.targetRefMidi = state.ear.targetMidi;
+    state.targetRefExpireAt = performance.now() + 2600;
+    $("recTargetInfo").textContent = `揭晓：${noteToPlainWithCode(targetNote)} · 偏差 ${sign}${medDiff} 音分`;
+    $("earPromptText").textContent = `本题目标 ${noteToPlainWithCode(targetNote)}：偏差 ${sign}${medDiff} 音分（${tag}，+${score} 分），即将进入下一题…`;
+    $("earHoldFill").style.width = "100%";
+    updateLiveMeterUI();
+
+    state.ear.index += 1;
+    clearTimeout(state.ear.phaseTimerId);
+    state.ear.phaseTimerId = setTimeout(nextEarQuestion, 2300);
+  }
+
+  async function startEarChallenge() {
+    if (!state.demoMode && !state.micActive) {
+      await startMicrophone(true);
+      if (!state.micActive) return;
+    }
+    clearTimeout(state.ear.phaseTimerId);
+    state.ear.active = true;
+    state.ear.index = 0;
+    state.ear.scores = [];
+    state.ear.holdFrames = [];
+    renderEarLog();
+    $("btnEarStart").disabled = true;
+    $("btnEarStop").classList.remove("hidden");
+    $("btnEarReplay").classList.remove("hidden");
+    nextEarQuestion();
   }
 
   function playMetroTick() {
@@ -1424,6 +1796,35 @@
     const leftPad = getGridLeftPad(w);
     drawPitchGrid(ctx, w, h, minMidi, maxMidi);
 
+    // 盲听挑战作答期间隐藏曲线与参考线，逼耳朵抓音
+    if (state.ear.active && (state.ear.phase === "playing" || state.ear.phase === "listening")) {
+      ctx.save();
+      ctx.fillStyle = "rgba(17, 19, 21, 0.72)";
+      ctx.fillRect(leftPad, 14, w - leftPad - 10, h - 28);
+      ctx.strokeStyle = "rgba(229, 169, 82, 0.55)";
+      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(leftPad, 14, w - leftPad - 10, h - 28);
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#e5a952";
+      ctx.font = w < 460 ? "bold 13px Microsoft YaHei UI, sans-serif" : "bold 15px Microsoft YaHei UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(
+        `🎧 盲听作答中（第 ${state.ear.index + 1}/${state.ear.total} 题）`,
+        (leftPad + w - 10) / 2,
+        h / 2 - 8
+      );
+      ctx.fillStyle = "#d6d9e0";
+      ctx.font = w < 460 ? "11px Microsoft YaHei UI, sans-serif" : "12px Microsoft YaHei UI, sans-serif";
+      ctx.fillText(
+        "已隐藏音高线，请用耳朵哼稳 1.2 秒，稳住自动揭晓",
+        (leftPad + w - 10) / 2,
+        h / 2 + 16
+      );
+      ctx.restore();
+      return;
+    }
+
     // 若刚点击了标准参考键，画一条水平虚线方便对齐 3 秒
     if (state.targetRefMidi !== null && (state.demoMode || performance.now() < state.targetRefExpireAt)) {
       const m = state.targetRefMidi;
@@ -1513,6 +1914,7 @@
     state.liveNote = freqToNoteInfo(midiToFreq(60) * 1.004);
     state.liveHz = state.liveNote.freq;
     state.liveDb = -18;
+    state.liveSolidity = { text: "实心稳（参考）", cls: "badge-ok" };
     updateLiveMeterUI();
 
     state.targetRefMidi = 60; // C4 参考线
@@ -1543,6 +1945,7 @@
     });
 
     $("btnMicToggle").addEventListener("click", () => startMicrophone(!state.micActive));
+    $("btnWarmupToggle").addEventListener("click", toggleWarmup);
     $("btnBreathStart").addEventListener("click", toggleBreathTimer);
     $("btnBreathLock").addEventListener("click", lockBreathScore);
     $("btnBreathSaveOnly").addEventListener("click", () => saveCheckupOnly($("breathSaveMsg")));
@@ -1561,6 +1964,9 @@
       }
     });
     $("btnMetroToggle").addEventListener("click", toggleMetronome);
+    $("btnEarStart").addEventListener("click", startEarChallenge);
+    $("btnEarReplay").addEventListener("click", replayEarQuestion);
+    $("btnEarStop").addEventListener("click", stopEarChallenge);
 
     $("tagPreset").addEventListener("change", () => {
       $("customTagWrap").style.display = $("tagPreset").value === "custom" ? "flex" : "none";

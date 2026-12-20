@@ -95,6 +95,23 @@
   <main class="workspace">
     <!-- Tab 1: 气息底盘 -->
     <section id="tab-breath" class="tab-panel active">
+      <div id="warmupCard" class="card warmup-card">
+        <div class="warmup-head">
+          <div class="warmup-title-group">
+            <h2>🌬 唱前 30 秒松喉开嗓</h2>
+            <span id="warmupStageBadge" class="badge badge-gold">叹气 → 轻哼 → 说话位</span>
+          </div>
+          <div class="warmup-actions">
+            <span id="warmupTimer" class="chip mono">30s</span>
+            <button id="btnWarmupToggle" type="button" class="btn btn-outline btn-sm">开始 30 秒引导</button>
+          </div>
+        </div>
+        <div id="warmupStepText" class="warmup-text">唱前花 30 秒把喉咙松开，再测气息或练音准不容易挤卡</div>
+        <div class="warmup-track">
+          <div id="warmupProgressFill" class="warmup-fill"></div>
+        </div>
+      </div>
+
       <div class="grid-two">
         <div class="card">
           <div class="card-head">
@@ -146,8 +163,11 @@
 
           <div class="pitch-hero">
             <div class="pitch-note-box">
-              <div id="rangeLiveNote" class="big-note mono">--</div>
-              <div id="rangeLiveHz" class="muted-text mono">-- Hz</div>
+              <div class="pitch-note-main">
+                <div id="rangeLiveNote" class="big-note mono">--</div>
+                <div id="rangeLiveHz" class="muted-text mono">-- Hz</div>
+              </div>
+              <span id="rangeSolidityBadge" class="badge badge-muted solidity-badge" title="基于麦克风波形周期性与响度的纯本地声学参考，非医学判断">声质：待发声</span>
             </div>
             <div class="cents-meter-wrap">
               <div class="cents-head">
@@ -197,9 +217,18 @@
           <div class="song-advice">
             <h3>3 首梯队歌试唱参考 <small>（仅供参考，以不扯脖子为准）</small></h3>
             <ul id="songAdviceList" class="advice-list">
-              <li><span>1 号《消愁》</span><em>先测出舒适最高音后给出试调建议</em></li>
-              <li><span>2 号《十年》</span><em>先测出舒适最高音后给出试调建议</em></li>
-              <li><span>3 号《晴天》</span><em>先测出舒适最高音后给出试调建议</em></li>
+              <li>
+                <div class="advice-top"><span>1 号《消愁》</span><em>先测出舒适最高音后给出试调建议</em></div>
+                <div class="song-cue">入歌：先轻叹口气，用「自言自语」的松弛位置轻吐进主歌</div>
+              </li>
+              <li>
+                <div class="advice-top"><span>2 号《十年》</span><em>先测出舒适最高音后给出试调建议</em></div>
+                <div class="song-cue">入歌：主歌像贴近聊天收着唱，副歌靠情绪自然推上去，别挤喉</div>
+              </li>
+              <li>
+                <div class="advice-top"><span>3 号《晴天》</span><em>先测出舒适最高音后给出试调建议</em></div>
+                <div class="song-cue">入歌：位置稍靠前带轻快说话感，副歌松喉稳住别硬喊</div>
+              </li>
             </ul>
           </div>
         </div>
@@ -214,6 +243,7 @@
           <div class="live-readout">
             <span id="recLiveNote" class="badge badge-gold mono">--</span>
             <span id="recLiveHz" class="muted-text mono">-- Hz</span>
+            <span id="recSolidityBadge" class="badge badge-muted solidity-badge" title="基于麦克风波形周期性与响度的纯本地声学参考，非医学判断">声质：待发声</span>
             <span id="recTargetInfo" class="muted-text">点下方参考键可画出目标参考线</span>
           </div>
         </div>
@@ -227,6 +257,25 @@
             <span class="muted-text">点一下发声 1.2 秒</span>
           </div>
           <div id="refKeyboard" class="ref-keyboard"></div>
+
+          <div id="earChallengeBox" class="ear-box">
+            <div class="ear-head">
+              <div class="ear-title-group">
+                <strong>🎯 听音抓准（盲听 5 题）</strong>
+                <span id="earProgress" class="chip mono">5 题/局</span>
+              </div>
+              <div class="ear-actions">
+                <button id="btnEarStart" type="button" class="btn btn-primary btn-sm">开始挑战</button>
+                <button id="btnEarReplay" type="button" class="btn btn-outline btn-sm hidden">重播</button>
+                <button id="btnEarStop" type="button" class="btn btn-ghost btn-sm hidden">退出</button>
+              </div>
+            </div>
+            <div id="earPromptText" class="ear-prompt">随机播 1.2 秒标准音，先隐藏绿线靠耳朵哼稳 1.2 秒再揭晓音分</div>
+            <div id="earHoldTrack" class="ear-hold-track hidden">
+              <div id="earHoldFill" class="ear-hold-fill"></div>
+            </div>
+            <div id="earResultLog" class="ear-log hidden"></div>
+          </div>
 
           <div class="metro-box">
             <div class="metro-left">

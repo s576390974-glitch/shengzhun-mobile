@@ -639,14 +639,194 @@ select:focus, input[type="text"]:focus {
   gap: 8px;
 }
 
-.advice-list li {
+.warmup-card {
+  margin-bottom: 16px;
+  padding: 12px 18px;
+}
+
+.warmup-head {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
+  gap: 10px;
+}
+
+.warmup-title-group {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.warmup-title-group h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.warmup-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.warmup-text {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #d6d9e0;
+}
+
+.warmup-track {
+  margin-top: 8px;
+  height: 6px;
+  background: #0d0f11;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  overflow: hidden;
+}
+
+.warmup-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--ok) 0%, var(--accent) 100%);
+  transition: width 120ms linear;
+}
+
+.pitch-note-main {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.solidity-badge {
+  margin-top: 6px;
+  font-size: 11px;
+}
+
+.live-readout .solidity-badge {
+  margin-top: 0;
+}
+
+.ear-box {
+  background: #0e1012;
+  border: 1px solid rgba(229, 169, 82, 0.28);
+  border-radius: 10px;
+  padding: 11px 13px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ear-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ear-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.ear-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ear-prompt {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.ear-hold-track {
+  height: 7px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  overflow: hidden;
+}
+
+.ear-hold-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--accent) 0%, var(--ok) 100%);
+  transition: width 80ms linear;
+}
+
+.ear-log {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ear-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.ear-pill.ok {
+  background: var(--ok-dim);
+  color: var(--ok);
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+.ear-pill.gold {
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-color: rgba(229, 169, 82, 0.35);
+}
+
+.ear-pill.warn {
+  background: var(--warn-dim);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.ear-pill.danger {
+  background: var(--danger-dim);
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+.advice-list li {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
   font-size: 12px;
   border-bottom: 1px dashed var(--border);
-  padding-bottom: 6px;
+  padding-bottom: 8px;
+}
+
+.advice-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.song-cue {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
 }
 
 .advice-list li:last-child {
@@ -1192,9 +1372,44 @@ select:focus, input[type="text"]:focus {
     padding-right: 0;
     padding-bottom: 8px;
     display: flex;
-    align-items: baseline;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: space-between;
+    gap: 8px;
+  }
+
+  .pitch-note-main {
+    flex-direction: row;
+    align-items: baseline;
     gap: 10px;
+  }
+
+  .solidity-badge {
+    margin-top: 0;
+  }
+
+  .warmup-card {
+    margin-bottom: 12px;
+    padding: 12px;
+  }
+
+  .warmup-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .warmup-actions .btn-sm,
+  .ear-actions .btn-sm {
+    min-height: 38px;
+    padding: 6px 12px;
+  }
+
+  .ear-actions {
+    width: 100%;
+  }
+
+  .ear-actions #btnEarStart {
+    flex: 1;
   }
 
   .big-note {
@@ -1218,6 +1433,12 @@ select:focus, input[type="text"]:focus {
   }
 
   .advice-list li {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+  }
+
+  .advice-top {
     flex-direction: column;
     align-items: flex-start;
     gap: 2px;

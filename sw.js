@@ -1,4 +1,4 @@
-const CACHE_NAME = "shengzhun-static-v1";
+const CACHE_NAME = "shengzhun-static-v2";
 const STATIC_ASSETS = [
   "./",
   "./index.html",

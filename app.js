@@ -1,0 +1,1627 @@
+(() => {
+  "use strict";
+
+  const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  const SOLFEGE_SHORT = ["1", "#1", "2", "#2", "3", "4", "#4", "5", "#5", "6", "#6", "7"];
+  const SOLFEGE_NAME = ["Do", "#Do", "Re", "#Re", "Mi", "Fa", "#Fa", "Sol", "#Sol", "La", "#La", "Si"];
+  const GRID_LEFT_PAD = 74;
+  const LOCAL_BASELINE_KEY = "shengzhun_baseline_v1";
+  const LOCAL_HISTORY_KEY = "shengzhun_history_v1";
+  const MAX_LOCAL_HISTORY = 50;
+  const REF_KEYS = [
+    { note: "C3", midi: 48 },
+    { note: "D3", midi: 50 },
+    { note: "E3", midi: 52 },
+    { note: "F3", midi: 53 },
+    { note: "G3", midi: 55 },
+    { note: "A3", midi: 57 },
+    { note: "B3", midi: 59 },
+    { note: "C4", midi: 60 },
+    { note: "D4", midi: 62 },
+    { note: "E4", midi: 64 },
+    { note: "F4", midi: 65 }
+  ];
+
+  const state = {
+    demoMode: false,
+    backendMode: "checking", // checking | local_api | static_offline
+    deferredInstallPrompt: null,
+    activeTab: "breath",
+    micActive: false,
+    audioCtx: null,
+    mediaStream: null,
+    sourceNode: null,
+    processorNode: null,
+    zeroGain: null,
+    selectedMicId: "",
+    selectedMicLabel: "",
+    sampleRate: 48000,
+
+    // YIN 实时缓冲与平滑
+    ringBuffer: new Float32Array(2048),
+    ringFill: 0,
+    medianBuf: [],
+    liveRms: 0,
+    liveDb: -90,
+    liveHz: null,
+    liveNote: null,
+
+    // Tab 1: 气息计时
+    breathRunning: false,
+    breathStartMs: 0,
+    breathElapsed: 0,
+    lockedBreathSec: null,
+    breathHistory: [],
+    breathTimerId: null,
+
+    // Tab 2: 舒适音域
+    rangeScanning: false,
+    rangeMinMidi: null,
+    rangeMaxMidi: null,
+    rangeMinHz: null,
+    rangeMaxHz: null,
+    lockedRange: null,
+    rangeStableFrames: [],
+    rangeCurve: [],
+
+    // Tab 3: 练音准 & 录干声
+    recordCurve: [],
+    targetRefMidi: null,
+    targetRefExpireAt: 0,
+    recording: false,
+    recordStartMs: 0,
+    recordChunks: [],
+    recordSamplesCount: 0,
+    recordTimerId: null,
+    lastWavBlob: null,
+    lastWavBase64: null,
+    lastPitchSummary: null,
+    recPitchSamples: [],
+
+    // 节拍器
+    metroRunning: false,
+    metroBpm: 76,
+    metroTimerId: null,
+
+    recordingsDir: "recordings\\"
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function midiToFreq(midi) {
+    return 440.0 * Math.pow(2, (midi - 69) / 12);
+  }
+
+  function freqToNoteInfo(freq) {
+    if (!freq || !Number.isFinite(freq) || freq <= 0) return null;
+    const midiFloat = 69 + 12 * Math.log2(freq / 440.0);
+    const midi = Math.round(midiFloat);
+    const cents = Math.round((midiFloat - midi) * 100);
+    const name = NOTE_NAMES[((midi % 12) + 12) % 12];
+    const octave = Math.floor(midi / 12) - 1;
+    return {
+      freq,
+      midiFloat,
+      midi,
+      cents,
+      note: `${name}${octave}`
+    };
+  }
+
+  function octaveTag(octave) {
+    if (octave <= 2) return "超低";
+    if (octave === 3) return "低";
+    if (octave === 4) return "中";
+    if (octave === 5) return "高";
+    return "超高";
+  }
+
+  function noteToPlain(noteStr) {
+    const m = /^([A-G]#?)(-?\d+)$/.exec(String(noteStr || "").trim());
+    if (!m) return String(noteStr || "--");
+    const idx = NOTE_NAMES.indexOf(m[1]);
+    if (idx === -1) return noteStr;
+    const oct = Number(m[2]);
+    return `${octaveTag(oct)}${SOLFEGE_SHORT[idx]}·${SOLFEGE_NAME[idx]}`;
+  }
+
+  function noteToPlainWithCode(noteStr) {
+    if (!noteStr || noteStr === "--") return "--";
+    return `${noteToPlain(noteStr)} (${noteStr})`;
+  }
+
+  function noteToKeyLabel(noteStr) {
+    const m = /^([A-G]#?)(-?\d+)$/.exec(String(noteStr || "").trim());
+    if (!m) return { sol: noteStr || "--", sub: "" };
+    const idx = NOTE_NAMES.indexOf(m[1]);
+    if (idx === -1) return { sol: noteStr, sub: "" };
+    const oct = Number(m[2]);
+    return {
+      sol: `${SOLFEGE_SHORT[idx]} ${SOLFEGE_NAME[idx]}`,
+      sub: `${octaveTag(oct)}·${noteStr}`
+    };
+  }
+
+  function formatSec(sec) {
+    return `${sec.toFixed(1)}`;
+  }
+
+  function formatMmSs(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    const mm = String(Math.floor(s / 60)).padStart(2, "0");
+    const ss = String(s % 60).padStart(2, "0");
+    return `${mm}:${ss}`;
+  }
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function isAiNoiseMic(label) {
+    return /broadcast|krisp|rtx voice|voicemod/i.test(label || "");
+  }
+
+  function updateMicWarning() {
+    const label = state.selectedMicLabel || $("micSelect").selectedOptions[0]?.textContent || "";
+    const warn = isAiNoiseMic(label);
+    $("aiMicBanner").classList.toggle("hidden", !warn);
+  }
+
+  // YIN 音高检测：窗口 W=1024，频率范围 65Hz~1050Hz，阈值 0.15
+  function detectPitchYIN(samples2048, sampleRate) {
+    const W = 1024;
+    let sumSq = 0;
+    for (let i = 0; i < W; i++) {
+      const v = samples2048[i];
+      sumSq += v * v;
+    }
+    const rms = Math.sqrt(sumSq / W);
+    if (rms < 0.008) {
+      return null;
+    }
+
+    const tauMin = Math.max(2, Math.floor(sampleRate / 1050));
+    const tauMax = Math.min(W - 2, Math.floor(sampleRate / 65));
+    const diff = new Float32Array(tauMax + 1);
+    const cmndf = new Float32Array(tauMax + 1);
+    cmndf[0] = 1.0;
+
+    let runningSum = 0;
+    for (let tau = 1; tau <= tauMax; tau++) {
+      let d = 0;
+      for (let j = 0; j < W; j++) {
+        const delta = samples2048[j] - samples2048[j + tau];
+        d += delta * delta;
+      }
+      diff[tau] = d;
+      runningSum += d;
+      cmndf[tau] = runningSum > 0 ? (d * tau) / runningSum : 1.0;
+    }
+
+    let tauEstimate = -1;
+    for (let tau = tauMin; tau < tauMax; tau++) {
+      if (cmndf[tau] < 0.15) {
+        while (tau + 1 < tauMax && cmndf[tau + 1] < cmndf[tau]) {
+          tau++;
+        }
+        tauEstimate = tau;
+        break;
+      }
+    }
+
+    if (tauEstimate === -1) {
+      return null;
+    }
+
+    let betterTau = tauEstimate;
+    if (tauEstimate > 1 && tauEstimate < tauMax) {
+      const s0 = cmndf[tauEstimate - 1];
+      const s1 = cmndf[tauEstimate];
+      const s2 = cmndf[tauEstimate + 1];
+      const a = (s0 + s2) / 2 - s1;
+      const b = (s2 - s0) / 2;
+      if (a > 0) {
+        const shift = -b / (2 * a);
+        if (Math.abs(shift) < 1) {
+          betterTau = tauEstimate + shift;
+        }
+      }
+    }
+
+    const freq = sampleRate / betterTau;
+    if (freq < 65 || freq > 1050) return null;
+    return freq;
+  }
+
+  function smoothPitch(rawFreq) {
+    if (!rawFreq) {
+      state.medianBuf = [];
+      return null;
+    }
+    state.medianBuf.push(rawFreq);
+    if (state.medianBuf.length > 3) state.medianBuf.shift();
+    if (state.medianBuf.length < 3) return rawFreq;
+    const sorted = [...state.medianBuf].sort((a, b) => a - b);
+    return sorted[1];
+  }
+
+  async function refreshMicList(preferNative) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const mics = devices.filter((d) => d.kind === "audioinput");
+    const select = $("micSelect");
+    const prevId = state.selectedMicId || select.value;
+    select.innerHTML = "";
+
+    if (mics.length === 0) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "未检测到可用麦克风";
+      select.appendChild(opt);
+      return;
+    }
+
+    let bestNativeId = "";
+    mics.forEach((m, idx) => {
+      const opt = document.createElement("option");
+      opt.value = m.deviceId;
+      opt.textContent = m.label || `麦克风设备 ${idx + 1}`;
+      select.appendChild(opt);
+      if (!bestNativeId && !isAiNoiseMic(m.label)) {
+        bestNativeId = m.deviceId;
+      }
+    });
+
+    if (preferNative && bestNativeId) {
+      select.value = bestNativeId;
+    } else if (prevId && mics.some((m) => m.deviceId === prevId)) {
+      select.value = prevId;
+    } else if (bestNativeId) {
+      select.value = bestNativeId;
+    }
+
+    state.selectedMicId = select.value;
+    state.selectedMicLabel = select.selectedOptions[0]?.textContent || "";
+    updateMicWarning();
+  }
+
+  async function stopMicrophone() {
+    if (state.recording) {
+      stopRecording();
+    }
+    if (state.processorNode) {
+      state.processorNode.disconnect();
+      state.processorNode.onaudioprocess = null;
+      state.processorNode = null;
+    }
+    if (state.zeroGain) {
+      state.zeroGain.disconnect();
+      state.zeroGain = null;
+    }
+    if (state.sourceNode) {
+      state.sourceNode.disconnect();
+      state.sourceNode = null;
+    }
+    if (state.mediaStream) {
+      state.mediaStream.getTracks().forEach((t) => t.stop());
+      state.mediaStream = null;
+    }
+    state.micActive = false;
+    $("btnMicToggle").textContent = "启用麦克风";
+    $("denoiseBadge").textContent = "未连接";
+    $("denoiseBadge").className = "badge badge-muted";
+    $("meterFill").style.width = "0%";
+    $("meterDb").textContent = "-- dB";
+  }
+
+  function isStaticOnlyHost() {
+    if (location.protocol === "file:") return true;
+    const params = new URLSearchParams(location.search);
+    if (params.get("static") === "1") return true;
+    const host = (location.hostname || "").toLowerCase();
+    return host.endsWith(".github.io") || host === "github.io";
+  }
+
+  async function detectBackend() {
+    if (isStaticOnlyHost()) {
+      state.backendMode = "static_offline";
+      return state.backendMode;
+    }
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 1800) : null;
+    try {
+      const resp = await fetch("/api/health", {
+        method: "GET",
+        cache: "no-store",
+        signal: ctrl ? ctrl.signal : undefined
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        if (data && data.ok === true) {
+          state.backendMode = "local_api";
+          return state.backendMode;
+        }
+      }
+    } catch (_) {
+      // 无本地后端时静默切换至纯静态离线模式
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    state.backendMode = "static_offline";
+    return state.backendMode;
+  }
+
+  function applyBackendModeUI() {
+    const isOffline = state.backendMode === "static_offline";
+    $("staticModeBadge").classList.toggle("hidden", !isOffline);
+    $("btnClearLocalHistory").classList.toggle("hidden", !isOffline);
+    $("btnSaveTake").classList.toggle("hidden", isOffline);
+
+    const dlBtn = $("btnDownloadWav");
+    if (dlBtn) {
+      dlBtn.className = isOffline ? "btn btn-primary btn-lg" : "btn btn-outline btn-lg";
+    }
+
+    if (isOffline) {
+      $("stripDir").textContent = "本机浏览器存储（零上传）";
+      $("btnBreathSaveOnly").textContent = "存此项基准到本机";
+      $("btnRangeSaveOnly").textContent = "存音域基准到本机";
+      if (state.demoMode) {
+        $("recStatsLine").textContent = `本地唱段初筛：覆盖 ${noteToPlainWithCode("G3")} ~ ${noteToPlainWithCode("C4")} · 音分偏差±25内占比 86%（点下方下载 .wav 录音保存到本机）`;
+      }
+      if (location.protocol === "https:" && "serviceWorker" in navigator) {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      }
+    } else {
+      $("stripDir").textContent = state.recordingsDir || "recordings\\";
+      $("btnBreathSaveOnly").textContent = "仅存此项指标到档案";
+      $("btnRangeSaveOnly").textContent = "仅存音域到档案";
+    }
+  }
+
+  function readLocalJson(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      return parsed !== null && parsed !== undefined ? parsed : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function writeLocalJson(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function persistLocalBaseline() {
+    if (state.demoMode) return;
+    const prev = readLocalJson(LOCAL_BASELINE_KEY, {});
+    const next = {
+      ...prev,
+      updated_at: new Date().toISOString()
+    };
+    if (state.lockedBreathSec !== null) {
+      next.breath_sec = state.lockedBreathSec;
+    }
+    if (state.lockedRange && state.lockedRange.low_note) {
+      next.range = state.lockedRange;
+    }
+    writeLocalJson(LOCAL_BASELINE_KEY, next);
+  }
+
+  function restoreLocalBaseline() {
+    if (state.demoMode) return;
+    const saved = readLocalJson(LOCAL_BASELINE_KEY, null);
+    if (!saved || typeof saved !== "object") return;
+    if (typeof saved.breath_sec === "number" && Number.isFinite(saved.breath_sec)) {
+      state.lockedBreathSec = saved.breath_sec;
+      $("stripBreath").textContent = `${saved.breath_sec} 秒`;
+    }
+    if (saved.range && saved.range.low_note && saved.range.high_note) {
+      state.lockedRange = saved.range;
+      $("stripRange").textContent = `${noteToPlain(saved.range.low_note)} ~ ${noteToPlain(saved.range.high_note)}`;
+    }
+  }
+
+  function appendLocalHistoryItem(item) {
+    const list = readLocalJson(LOCAL_HISTORY_KEY, []);
+    const arr = Array.isArray(list) ? list : [];
+    arr.unshift(item);
+    if (arr.length > MAX_LOCAL_HISTORY) arr.length = MAX_LOCAL_HISTORY;
+    return writeLocalJson(LOCAL_HISTORY_KEY, arr);
+  }
+
+  function buildLocalTimestampTag() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  }
+
+  function sanitizeFileTag(tag) {
+    return String(tag || "干声录音").replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 28) || "干声录音";
+  }
+
+  function getMicHelpTip() {
+    return [
+      "排查建议：",
+      "1. 请确认在 HTTPS 网址（如 GitHub Pages）下打开；",
+      "2. 华为/鸿蒙浏览器请关闭「坚盾守护模式 / 高级安全模式」；",
+      "3. 在手机系统设置里允许该浏览器使用麦克风，并重新点启用。"
+    ].join("\n");
+  }
+
+  async function startMicrophone(preferNativeOnFirst) {
+    if (location.protocol === "file:") {
+      alert("直接双击打开本地 HTML 会拦截麦克风。\n电脑版请运行「启动声乐体检与练音准.bat」，手机版请用 HTTPS 网址（GitHub Pages）打开。");
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      $("denoiseBadge").textContent = "不支持或未在 HTTPS 下";
+      $("denoiseBadge").className = "badge badge-danger";
+      alert(`当前环境未开放麦克风接口。\n${getMicHelpTip()}`);
+      return;
+    }
+    await stopMicrophone();
+
+    try {
+      const constraints = {
+        audio: {
+          deviceId: state.selectedMicId ? { exact: state.selectedMicId } : undefined,
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false
+        }
+      };
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      state.mediaStream = stream;
+
+      await refreshMicList(preferNativeOnFirst);
+      const trackLabel = stream.getAudioTracks()[0]?.label || "";
+      if (preferNativeOnFirst && isAiNoiseMic(trackLabel) && state.selectedMicId) {
+        // 如果首次系统默认分到了 AI 降噪麦，自动切到原生麦重连一次
+        stream.getTracks().forEach((t) => t.stop());
+        return startMicrophone(false);
+      }
+
+      if (!state.audioCtx) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        state.audioCtx = new Ctx();
+      }
+      if (state.audioCtx.state === "suspended") {
+        await state.audioCtx.resume();
+      }
+      state.sampleRate = state.audioCtx.sampleRate;
+
+      state.sourceNode = state.audioCtx.createMediaStreamSource(stream);
+      state.processorNode = state.audioCtx.createScriptProcessor(4096, 1, 1);
+      state.zeroGain = state.audioCtx.createGain();
+      state.zeroGain.gain.value = 0;
+
+      state.processorNode.onaudioprocess = handleAudioProcess;
+      state.sourceNode.connect(state.processorNode);
+      state.processorNode.connect(state.zeroGain);
+      state.zeroGain.connect(state.audioCtx.destination);
+
+      state.micActive = true;
+      state.selectedMicLabel = trackLabel || $("micSelect").selectedOptions[0]?.textContent || "默认麦克风";
+      updateMicWarning();
+
+      $("btnMicToggle").textContent = "切换 / 重连麦克风";
+      $("denoiseBadge").textContent = "已强制关闭浏览器降噪";
+      $("denoiseBadge").className = "badge badge-ok";
+    } catch (err) {
+      $("denoiseBadge").textContent = "麦克风授权失败";
+      $("denoiseBadge").className = "badge badge-danger";
+      alert(`无法开启麦克风：${err.message || err}\n\n${getMicHelpTip()}`);
+    }
+  }
+
+  function handleAudioProcess(event) {
+    const input = event.inputBuffer.getChannelData(0);
+    let sumSq = 0;
+    for (let i = 0; i < input.length; i++) {
+      sumSq += input[i] * input[i];
+    }
+    const rms = Math.sqrt(sumSq / input.length);
+    const db = Math.max(-90, Math.round(20 * Math.log10(Math.max(rms, 1e-5))));
+    state.liveRms = rms;
+    state.liveDb = db;
+
+    // 录制 PCM 数据块
+    if (state.recording) {
+      const copy = new Float32Array(input.length);
+      copy.set(input);
+      state.recordChunks.push(copy);
+      state.recordSamplesCount += copy.length;
+    }
+
+    // 滑动 2048 窗口做 YIN 音高识别
+    const len = input.length;
+    if (len >= 2048) {
+      state.ringBuffer.set(input.subarray(len - 2048));
+    } else {
+      state.ringBuffer.copyWithin(0, len);
+      state.ringBuffer.set(input, 2048 - len);
+    }
+
+    const rawFreq = detectPitchYIN(state.ringBuffer, state.sampleRate);
+    const freq = smoothPitch(rawFreq);
+    const noteInfo = freqToNoteInfo(freq);
+
+    state.liveHz = freq;
+    state.liveNote = noteInfo;
+
+    if (state.breathRunning) {
+      state.breathHistory.push(Math.min(1, rms * 10));
+      if (state.breathHistory.length > 180) state.breathHistory.shift();
+    }
+
+    if (state.rangeScanning) {
+      processRangeFrame(noteInfo);
+    }
+
+    if (state.activeTab === "record" || state.recording) {
+      state.recordCurve.push(noteInfo ? noteInfo.midiFloat : null);
+      if (state.recordCurve.length > 160) state.recordCurve.shift();
+      if (state.recording && noteInfo) {
+        state.recPitchSamples.push(noteInfo);
+      }
+    }
+
+    updateLiveMeterUI();
+  }
+
+  function updateLiveMeterUI() {
+    const pct = Math.max(0, Math.min(100, ((state.liveDb + 65) / 65) * 100));
+    $("meterFill").style.width = `${pct.toFixed(0)}%`;
+    $("meterDb").textContent = `${state.liveDb} dB`;
+
+    const notePlain = state.liveNote ? noteToPlain(state.liveNote.note) : "--";
+    const noteWithCode = state.liveNote ? noteToPlainWithCode(state.liveNote.note) : "--";
+    const rangeSub = state.liveNote ? `${state.liveNote.note} · ${state.liveNote.freq.toFixed(1)} Hz` : "-- Hz";
+    const hzTxt = state.liveNote ? `${state.liveNote.freq.toFixed(1)} Hz` : "-- Hz";
+
+    $("rangeLiveNote").textContent = notePlain;
+    $("rangeLiveHz").textContent = rangeSub;
+    $("recLiveNote").textContent = noteWithCode;
+    $("recLiveHz").textContent = hzTxt;
+
+    if (state.liveNote) {
+      const c = state.liveNote.cents;
+      const sign = c > 0 ? "+" : "";
+      const tag = Math.abs(c) <= 20 ? "稳" : c > 0 ? "偏高" : "偏低";
+      $("rangeCentsText").textContent = `${sign}${c} 音分 · ${tag}`;
+      const pos = Math.max(2, Math.min(98, 50 + c));
+      $("rangeCentsPointer").style.left = `${pos}%`;
+      $("rangeCentsPointer").style.background = Math.abs(c) <= 20 ? "var(--ok)" : "var(--accent)";
+    } else {
+      $("rangeCentsText").textContent = "等待发声";
+      $("rangeCentsPointer").style.left = "50%";
+      $("rangeCentsPointer").style.background = "var(--muted)";
+    }
+  }
+
+  // Tab 1: 气息底盘
+  function rateBreath(sec) {
+    if (sec < 10) return { text: "偏短（<10秒）：前两周先把匀速吐气拉稳", cls: "var(--warn)" };
+    if (sec < 15) return { text: "起步水平（10~15秒）：能唱短句，继续往上稳", cls: "var(--accent)" };
+    if (sec < 20) return { text: "日常够用（15~20秒）：绝大多数流行歌够撑", cls: "var(--ok)" };
+    return { text: "非常稳（≥20秒）：长音和尾音底座很扎实", cls: "var(--ok)" };
+  }
+
+  async function toggleBreathTimer() {
+    if (!state.demoMode && !state.micActive) {
+      await startMicrophone(true);
+    }
+    if (state.breathRunning) {
+      state.breathRunning = false;
+      clearInterval(state.breathTimerId);
+      $("btnBreathStart").textContent = "重新计时";
+      $("btnBreathStart").className = "btn btn-primary btn-lg";
+      $("btnBreathLock").disabled = state.breathElapsed < 1;
+      $("btnBreathSaveOnly").disabled = state.breathElapsed < 1;
+    } else {
+      state.breathElapsed = 0;
+      state.breathHistory = [];
+      state.breathStartMs = performance.now();
+      state.breathRunning = true;
+      $("btnBreathStart").textContent = "停表（气尽或开始抖就点）";
+      $("btnBreathStart").className = "btn btn-danger btn-lg";
+      $("btnBreathLock").disabled = true;
+      $("breathSaveMsg").textContent = "";
+
+      clearInterval(state.breathTimerId);
+      state.breathTimerId = setInterval(() => {
+        state.breathElapsed = (performance.now() - state.breathStartMs) / 1000;
+        $("breathTimer").innerHTML = `${formatSec(state.breathElapsed)} <small>秒</small>`;
+        const r = rateBreath(state.breathElapsed);
+        $("breathRating").textContent = r.text;
+        $("breathRating").style.color = r.cls;
+      }, 80);
+    }
+  }
+
+  function lockBreathScore() {
+    if (state.breathElapsed < 1) return;
+    state.lockedBreathSec = Number(state.breathElapsed.toFixed(1));
+    $("stripBreath").textContent = `${state.lockedBreathSec} 秒`;
+    persistLocalBaseline();
+    const tip = state.backendMode === "static_offline"
+      ? "（已存本机浏览器基准，可随时点「存此项基准到本机」写入历史）"
+      : "（录制干声保存时会自动一并带走）";
+    $("breathSaveMsg").textContent = `已锁存气息成绩：${state.lockedBreathSec} 秒${tip}`;
+  }
+
+  // Tab 2: 舒适音域
+  function processRangeFrame(noteInfo) {
+    if (!noteInfo) {
+      state.rangeStableFrames = [];
+      return;
+    }
+    state.rangeCurve.push(noteInfo.midiFloat);
+    if (state.rangeCurve.length > 140) state.rangeCurve.shift();
+
+    state.rangeStableFrames.push(noteInfo);
+    if (state.rangeStableFrames.length > 4) state.rangeStableFrames.shift();
+
+    // 连续 >=3 帧（约 250ms）波动在 1 个半音内才认为是真实稳定音高
+    if (state.rangeStableFrames.length >= 3) {
+      const midis = state.rangeStableFrames.map((x) => x.midi);
+      const spread = Math.max(...midis) - Math.min(...midis);
+      if (spread <= 1) {
+        const rep = state.rangeStableFrames[state.rangeStableFrames.length - 1];
+        if (state.rangeMinMidi === null || rep.midi < state.rangeMinMidi) {
+          state.rangeMinMidi = rep.midi;
+          state.rangeMinHz = rep.freq;
+        }
+        if (state.rangeMaxMidi === null || rep.midi > state.rangeMaxMidi) {
+          state.rangeMaxMidi = rep.midi;
+          state.rangeMaxHz = rep.freq;
+        }
+        renderRangeOutputs();
+      }
+    }
+  }
+
+  function renderRangeOutputs() {
+    if (state.rangeMinMidi === null || state.rangeMaxMidi === null) {
+      $("rangeLowOut").textContent = "--";
+      $("rangeLowHz").textContent = "-- Hz";
+      $("rangeHighOut").textContent = "--";
+      $("rangeHighHz").textContent = "-- Hz";
+      return;
+    }
+    const lowInfo = freqToNoteInfo(midiToFreq(state.rangeMinMidi));
+    const highInfo = freqToNoteInfo(midiToFreq(state.rangeMaxMidi));
+    $("rangeLowOut").textContent = noteToPlain(lowInfo.note);
+    $("rangeLowHz").textContent = `${lowInfo.note} · ${state.rangeMinHz.toFixed(1)} Hz`;
+    $("rangeHighOut").textContent = noteToPlain(highInfo.note);
+    $("rangeHighHz").textContent = `${highInfo.note} · ${state.rangeMaxHz.toFixed(1)} Hz`;
+    $("btnRangeLock").disabled = false;
+    $("btnRangeSaveOnly").disabled = false;
+    updateSongAdvice(state.rangeMaxMidi);
+  }
+
+  function updateSongAdvice(maxMidi) {
+    // 基于常见男声流行歌高音体感门槛做试唱参考（非绝对标准，以不扯脖子为准）
+    const list = $("songAdviceList");
+    const c1 = maxMidi >= 64
+      ? "原调直接能稳稳拿捏，重点盯音准和匀气"
+      : "偏中低音舒适区，先试原调，觉得高句紧就降 1 Key";
+    const c2 = maxMidi >= 65
+      ? "原调副歌可试唱，注意松喉别挤卡"
+      : maxMidi >= 62
+        ? "建议在 KTV 试降 1~2 个 Key，顺滑很多"
+        : "果断降 2~3 个 Key 或先用备选《好久不见》";
+    const c3 = maxMidi >= 67
+      ? "可试原调或降 1 Key，注意副歌别硬喊"
+      : "建议降 2 个 Key 起步，副歌轻松不破音";
+
+    list.innerHTML = `
+      <li><span>1 号《消愁》</span><em>${c1}</em></li>
+      <li><span>2 号《十年》</span><em>${c2}</em></li>
+      <li><span>3 号《晴天》</span><em>${c3}</em></li>
+    `;
+  }
+
+  async function toggleRangeScan() {
+    if (!state.demoMode && !state.micActive) {
+      await startMicrophone(true);
+    }
+    state.rangeScanning = !state.rangeScanning;
+    if (state.rangeScanning) {
+      $("btnRangeScan").textContent = "暂停音域采集";
+      $("btnRangeScan").className = "btn btn-danger";
+      $("rangeSaveMsg").textContent = "";
+    } else {
+      $("btnRangeScan").textContent = "继续测舒适音域";
+      $("btnRangeScan").className = "btn btn-primary";
+    }
+  }
+
+  function resetRangeScan() {
+    state.rangeMinMidi = null;
+    state.rangeMaxMidi = null;
+    state.rangeMinHz = null;
+    state.rangeMaxHz = null;
+    state.rangeStableFrames = [];
+    state.rangeCurve = [];
+    $("btnRangeLock").disabled = true;
+    $("btnRangeSaveOnly").disabled = true;
+    $("rangeSaveMsg").textContent = "";
+    renderRangeOutputs();
+  }
+
+  function lockRangeScore() {
+    if (state.rangeMinMidi === null || state.rangeMaxMidi === null) return;
+    const low = freqToNoteInfo(midiToFreq(state.rangeMinMidi)).note;
+    const high = freqToNoteInfo(midiToFreq(state.rangeMaxMidi)).note;
+    state.lockedRange = {
+      low_note: low,
+      high_note: high,
+      low_hz: Number(state.rangeMinHz.toFixed(1)),
+      high_hz: Number(state.rangeMaxHz.toFixed(1))
+    };
+    $("stripRange").textContent = `${noteToPlain(low)} ~ ${noteToPlain(high)}`;
+    persistLocalBaseline();
+    const tip = state.backendMode === "static_offline"
+      ? "（已存本机浏览器基准，可随时点「存音域基准到本机」写入历史）"
+      : "（录干声保存时会自动一起带走）";
+    $("rangeSaveMsg").textContent = `已锁存舒适音域：${noteToPlainWithCode(low)} ~ ${noteToPlainWithCode(high)}${tip}`;
+  }
+
+  // Tab 3: 参考音键盘 & 节拍器
+  function buildRefKeyboard() {
+    const host = $("refKeyboard");
+    host.innerHTML = "";
+    REF_KEYS.forEach((k) => {
+      const hz = midiToFreq(k.midi);
+      const lbl = noteToKeyLabel(k.note);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "key-btn";
+      btn.dataset.midi = String(k.midi);
+      btn.innerHTML = `<span class="key-sol">${lbl.sol}</span><span class="key-code mono">${lbl.sub}</span><span class="key-hz mono">${Math.round(hz)}Hz</span>`;
+      btn.addEventListener("click", () => playReferenceTone(k.midi, btn));
+      host.appendChild(btn);
+    });
+  }
+
+  function ensureAudioCtx() {
+    if (!state.audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      state.audioCtx = new Ctx();
+    }
+    if (state.audioCtx.state === "suspended") {
+      state.audioCtx.resume();
+    }
+    return state.audioCtx;
+  }
+
+  function playReferenceTone(midi, btnEl) {
+    const ctx = ensureAudioCtx();
+    const now = ctx.currentTime;
+    const freq = midiToFreq(midi);
+
+    const osc = ctx.createOscillator();
+    const sub = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(freq, now);
+    sub.type = "sine";
+    sub.frequency.setValueAtTime(freq, now);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.18, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.2);
+
+    osc.connect(gain);
+    sub.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    sub.start(now);
+    osc.stop(now + 1.22);
+    sub.stop(now + 1.22);
+
+    document.querySelectorAll(".key-btn.active").forEach((b) => b.classList.remove("active"));
+    btnEl.classList.add("active");
+    setTimeout(() => btnEl.classList.remove("active"), 1200);
+
+    state.targetRefMidi = midi;
+    state.targetRefExpireAt = performance.now() + 4500;
+    const noteName = freqToNoteInfo(freq).note;
+    $("recTargetInfo").textContent = `目标参考线：${noteToPlainWithCode(noteName)} · ${freq.toFixed(1)} Hz`;
+  }
+
+  function playMetroTick() {
+    const ctx = ensureAudioCtx();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(980, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.045);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.06);
+
+    const dot = $("metroDot");
+    dot.classList.add("flash");
+    setTimeout(() => dot.classList.remove("flash"), 90);
+  }
+
+  function toggleMetronome() {
+    if (state.metroRunning) {
+      state.metroRunning = false;
+      clearInterval(state.metroTimerId);
+      $("btnMetroToggle").textContent = "开启节拍器";
+      $("btnMetroToggle").className = "btn btn-outline btn-sm";
+    } else {
+      state.metroRunning = true;
+      $("btnMetroToggle").textContent = "关闭节拍器";
+      $("btnMetroToggle").className = "btn btn-primary btn-sm";
+      playMetroTick();
+      const intervalMs = Math.round(60000 / state.metroBpm);
+      clearInterval(state.metroTimerId);
+      state.metroTimerId = setInterval(playMetroTick, intervalMs);
+    }
+  }
+
+  // Tab 3: 干声录制与 PCM16 WAV 编码
+  function encodeWav16BitMono(chunks, totalSamples, sampleRate) {
+    const dataBytes = totalSamples * 2;
+    const buffer = new ArrayBuffer(44 + dataBytes);
+    const view = new DataView(buffer);
+
+    const writeStr = (offset, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+    };
+
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + dataBytes, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true); // PCM chunk size
+    view.setUint16(20, 1, true); // PCM format
+    view.setUint16(22, 1, true); // mono
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, dataBytes, true);
+
+    let offset = 44;
+    for (let c = 0; c < chunks.length; c++) {
+      const ch = chunks[c];
+      for (let i = 0; i < ch.length; i++) {
+        const s = Math.max(-1, Math.min(1, ch[i]));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+        offset += 2;
+      }
+    }
+    return new Uint8Array(buffer);
+  }
+
+  function uint8ToBase64(bytes) {
+    const chunkSize = 0x8000;
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      const slice = bytes.subarray(i, i + chunkSize);
+      binary += String.fromCharCode.apply(null, slice);
+    }
+    return btoa(binary);
+  }
+
+  async function toggleRecording() {
+    if (state.recording) {
+      stopRecording();
+      return;
+    }
+    if (!state.demoMode && !state.micActive) {
+      await startMicrophone(true);
+      if (!state.micActive) return;
+    }
+
+    state.recording = true;
+    state.recordChunks = [];
+    state.recordSamplesCount = 0;
+    state.recPitchSamples = [];
+    state.lastWavBlob = null;
+    state.lastWavBase64 = null;
+    state.recordStartMs = performance.now();
+
+    $("previewBox").classList.add("hidden");
+    $("saveResultBox").classList.add("hidden");
+    $("btnSaveTake").disabled = true;
+    $("btnDownloadWav").disabled = true;
+    $("btnRecordToggle").textContent = "停止录音";
+    $("btnRecordToggle").className = "btn btn-primary btn-lg";
+    $("recStatsLine").textContent = "正在录制原生无修音干声...";
+
+    clearInterval(state.recordTimerId);
+    state.recordTimerId = setInterval(() => {
+      const elapsed = (performance.now() - state.recordStartMs) / 1000;
+      $("recTimer").textContent = `${formatMmSs(elapsed)} / 02:00`;
+      $("recProgressFill").style.width = `${Math.min(100, (elapsed / 120) * 100).toFixed(1)}%`;
+      if (elapsed >= 120) {
+        stopRecording();
+      }
+    }, 150);
+  }
+
+  function stopRecording() {
+    if (!state.recording) return;
+    state.recording = false;
+    clearInterval(state.recordTimerId);
+
+    $("btnRecordToggle").textContent = "重新录干声（建议 45 秒）";
+    $("btnRecordToggle").className = "btn btn-danger btn-lg";
+
+    if (state.recordSamplesCount < state.sampleRate * 0.5) {
+      $("recStatsLine").textContent = "录音时长太短（不足 0.5 秒），请重新录制。";
+      return;
+    }
+
+    const wavBytes = encodeWav16BitMono(state.recordChunks, state.recordSamplesCount, state.sampleRate);
+    state.lastWavBase64 = uint8ToBase64(wavBytes);
+    state.lastWavBlob = new Blob([wavBytes], { type: "audio/wav" });
+
+    const prevUrl = $("previewAudio").dataset.blobUrl;
+    if (prevUrl) URL.revokeObjectURL(prevUrl);
+    const url = URL.createObjectURL(state.lastWavBlob);
+    $("previewAudio").src = url;
+    $("previewAudio").dataset.blobUrl = url;
+    $("previewBox").classList.remove("hidden");
+
+    const samples = state.recPitchSamples;
+    let pitchSummary = { voiced_frames: samples.length };
+    if (samples.length > 0) {
+      const midis = samples.map((s) => s.midi);
+      const minM = Math.min(...midis);
+      const maxM = Math.max(...midis);
+      const inTune = samples.filter((s) => Math.abs(s.cents) <= 25).length;
+      const inTunePct = Math.round((inTune / samples.length) * 100);
+      pitchSummary = {
+        voiced_frames: samples.length,
+        take_low_note: freqToNoteInfo(midiToFreq(minM)).note,
+        take_high_note: freqToNoteInfo(midiToFreq(maxM)).note,
+        steady_ratio_pct: inTunePct
+      };
+      $("recStatsLine").textContent = state.backendMode === "static_offline"
+        ? `本地唱段初筛：覆盖 ${noteToPlainWithCode(pitchSummary.take_low_note)} ~ ${noteToPlainWithCode(pitchSummary.take_high_note)} · 音分偏差±25内占比 ${inTunePct}%（点下方下载 .wav 录音保存到本机）`
+        : `本地唱段初筛：覆盖 ${noteToPlainWithCode(pitchSummary.take_low_note)} ~ ${noteToPlainWithCode(pitchSummary.take_high_note)} · 音分偏差±25内占比 ${inTunePct}%（点右侧保存后可直接给 AI 听音面诊）`;
+    } else {
+      $("recStatsLine").textContent = "已完成干声录制，未检测到明显人声音高（请检查是否静音或麦离太远），可先试听确认。";
+    }
+    state.lastPitchSummary = pitchSummary;
+    $("btnSaveTake").disabled = false;
+    $("btnDownloadWav").disabled = false;
+  }
+
+  function downloadWavRecording() {
+    if (!state.lastWavBlob) return;
+    const tag = sanitizeFileTag(getSelectedTag());
+    const fileName = `${buildLocalTimestampTag()}_${tag}.wav`;
+    const url = URL.createObjectURL(state.lastWavBlob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+
+    const durSec = state.sampleRate > 0 ? Number((state.recordSamplesCount / state.sampleRate).toFixed(1)) : null;
+    if (state.backendMode === "static_offline") {
+      appendLocalHistoryItem({
+        tag: getSelectedTag(),
+        created_at: new Date().toISOString(),
+        mic_label: state.selectedMicLabel || "手机/浏览器麦克风",
+        breath_sec: state.lockedBreathSec,
+        range: state.lockedRange,
+        pitch_summary: state.lastPitchSummary,
+        notes: $("recNotes").value.trim(),
+        local_only: true,
+        exported_wav_name: fileName,
+        analysis: durSec ? { duration_sec: durSec } : {}
+      });
+      loadHistory();
+    }
+
+    const box = $("saveResultBox");
+    box.classList.remove("hidden");
+    box.innerHTML = `
+      <div><strong>✅ 已触发本地下载：</strong><code>${escapeHtml(fileName)}</code>${durSec ? `（约 ${escapeHtml(durSec)}s）` : ""}</div>
+      <div style="margin-top:6px;">音频全程纯本地运算生成，<strong>绝未上传任何服务器</strong>。文件会保存到你手机/电脑的「下载」目录。</div>
+    `;
+  }
+
+  function getSelectedTag() {
+    const preset = $("tagPreset").value;
+    if (preset === "custom") {
+      return $("customTagInput").value.trim() || "自定义干声";
+    }
+    return preset;
+  }
+
+  async function saveRecordingToServer() {
+    if (!state.lastWavBase64) return;
+    $("btnSaveTake").disabled = true;
+    $("btnSaveTake").textContent = "正在写入本地档案...";
+
+    try {
+      const body = {
+        tag: getSelectedTag(),
+        mic_label: state.selectedMicLabel || $("micSelect").selectedOptions[0]?.textContent || "",
+        breath_sec: state.lockedBreathSec,
+        range: state.lockedRange,
+        pitch_summary: state.lastPitchSummary,
+        notes: $("recNotes").value.trim(),
+        wav_base64: state.lastWavBase64
+      };
+
+      const resp = await fetch("/api/save-recording", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || "保存失败");
+      }
+
+      const rec = data.record;
+      const an = rec.analysis || {};
+      const box = $("saveResultBox");
+      box.classList.remove("hidden");
+      box.innerHTML = `
+        <div><strong>✅ 已安全落盘！</strong> 时长 <strong>${escapeHtml(an.duration_sec)}s</strong> · 均方根音量 <strong>${escapeHtml(an.rms_dbfs)} dBFS</strong> · ${escapeHtml(an.health_message)}</div>
+        <div class="path-row">
+          <span>文件位置：</span>
+          <code id="savedPathText">${escapeHtml(rec.wav_path)}</code>
+          <button type="button" class="btn btn-outline btn-sm" id="btnCopySavedPath">复制路径</button>
+        </div>
+        <div style="margin-top:6px;">现在直接去聊天框跟 AI 说「<strong>录好了，帮我面诊</strong>」就行，摘要已同步写入 <code>最新体检摘要.md</code>。</div>
+      `;
+      $("btnCopySavedPath").addEventListener("click", () => copyText(rec.wav_path, $("btnCopySavedPath")));
+      loadHistory();
+    } catch (err) {
+      alert(`保存失败：${err.message || err}`);
+    } finally {
+      $("btnSaveTake").disabled = false;
+      $("btnSaveTake").textContent = "💾 一键保存到本地给 AI 面诊";
+    }
+  }
+
+  async function saveCheckupOnly(msgEl) {
+    const breathSec = state.lockedBreathSec !== null
+      ? state.lockedBreathSec
+      : (state.breathElapsed >= 1 ? Number(state.breathElapsed.toFixed(1)) : null);
+    let rng = state.lockedRange;
+    if (!rng && state.rangeMinMidi !== null && state.rangeMaxMidi !== null) {
+      rng = {
+        low_note: freqToNoteInfo(midiToFreq(state.rangeMinMidi)).note,
+        high_note: freqToNoteInfo(midiToFreq(state.rangeMaxMidi)).note,
+        low_hz: Number(state.rangeMinHz.toFixed(1)),
+        high_hz: Number(state.rangeMaxHz.toFixed(1))
+      };
+    }
+
+    if (state.backendMode === "static_offline") {
+      if (breathSec !== null) {
+        state.lockedBreathSec = breathSec;
+        $("stripBreath").textContent = `${breathSec} 秒`;
+      }
+      if (rng) {
+        state.lockedRange = rng;
+        $("stripRange").textContent = `${noteToPlain(rng.low_note)} ~ ${noteToPlain(rng.high_note)}`;
+      }
+      persistLocalBaseline();
+      const ok = appendLocalHistoryItem({
+        tag: "基线指标（本机）",
+        created_at: new Date().toISOString(),
+        mic_label: state.selectedMicLabel || "本机浏览器",
+        breath_sec: breathSec,
+        range: rng,
+        notes: "纯静态离线基准存档",
+        local_only: true
+      });
+      msgEl.textContent = ok
+        ? "✅ 已保存到本机浏览器（localStorage），纯本地不上传，已同步至「历史」页。"
+        : "❌ 浏览器本地存储空间不足或被隐私模式拦截，未能写入。";
+      loadHistory();
+      return;
+    }
+
+    try {
+      const resp = await fetch("/api/save-checkup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tag: "基线指标",
+          mic_label: state.selectedMicLabel || "",
+          breath_sec: breathSec,
+          range: rng,
+          notes: "纯体检指标存档"
+        })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.error || "保存失败");
+      msgEl.textContent = `✅ 指标已存入档案（${data.record.json_file}），已同步更新 最新体检摘要.md。`;
+      loadHistory();
+    } catch (err) {
+      msgEl.textContent = `❌ 存档失败：${err.message || err}`;
+    }
+  }
+
+  function copyText(text, btn) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        const old = btn.textContent;
+        btn.textContent = "已复制";
+        setTimeout(() => (btn.textContent = old), 1400);
+      });
+    }
+  }
+
+  function renderHistoryCards(host, items, isOffline) {
+    if (!items || items.length === 0) {
+      host.innerHTML = isOffline
+        ? `<div class="empty-state">本机还没有保存的基准或下载记录。先测一次气息/音域点「存基准到本机」，或在「练音准」录完点「下载 .wav 录音」。</div>`
+        : `<div class="empty-state">还没有保存的录音或体检记录，先到「3. 练音准 & 录 45 秒干声」录一段吧。</div>`;
+      return;
+    }
+
+    host.innerHTML = "";
+    items.forEach((it) => {
+      const card = document.createElement("div");
+      card.className = "history-card";
+      const an = it.analysis || {};
+      const rng = it.range && it.range.low_note ? `${noteToPlainWithCode(it.range.low_note)} ~ ${noteToPlainWithCode(it.range.high_note)}` : "未测";
+      const breath = it.breath_sec !== null && it.breath_sec !== undefined ? `${it.breath_sec} 秒` : "未测";
+      const ts = String(it.created_at || "").slice(0, 19).replace("T", " ");
+      const ps = it.pitch_summary || {};
+
+      let badgeHtml = `<span class="badge badge-muted">${isOffline ? "本机记录" : "纯指标"}</span>`;
+      if (it.exported_wav_name) {
+        badgeHtml = `<span class="badge badge-gold">已下载 WAV</span>`;
+      } else if (it.wav_file) {
+        if (an.audio_health === "ok") badgeHtml = `<span class="badge badge-ok">收音正常 (${an.rms_dbfs} dBFS)</span>`;
+        else if (an.audio_health === "too_quiet") badgeHtml = `<span class="badge badge-warn">偏小/疑似静音</span>`;
+        else if (an.audio_health === "clipping") badgeHtml = `<span class="badge badge-danger">有削波爆音</span>`;
+      }
+
+      const audioHtml = !isOffline && it.wav_file
+        ? `<audio controls preload="none" src="/api/recordings/${encodeURIComponent(it.wav_file)}"></audio>`
+        : "";
+
+      const summaryLine = ps.take_low_note && ps.take_high_note
+        ? `<span>唱段初筛：<strong>${escapeHtml(noteToPlainWithCode(ps.take_low_note))} ~ ${escapeHtml(noteToPlainWithCode(ps.take_high_note))}</strong>${ps.steady_ratio_pct !== undefined ? ` · 稳准 ${escapeHtml(ps.steady_ratio_pct)}%` : ""}</span>`
+        : "";
+
+      card.innerHTML = `
+        <div class="history-top">
+          <div>
+            <strong>${escapeHtml(it.tag || "录音记录")}</strong>
+            <span class="muted-text mono" style="margin-left:8px;">${escapeHtml(ts)}</span>
+          </div>
+          <div>${badgeHtml}</div>
+        </div>
+        <div class="history-meta">
+          <span>气息：<strong>${escapeHtml(breath)}</strong></span>
+          <span>音域：<strong>${escapeHtml(rng)}</strong></span>
+          ${an.duration_sec ? `<span>时长：<strong>${escapeHtml(an.duration_sec)}s</strong></span>` : ""}
+          ${summaryLine}
+          <span>麦：${escapeHtml(it.mic_label || "未标注")}</span>
+        </div>
+        ${it.notes ? `<div class="muted-text">备注：${escapeHtml(it.notes)}</div>` : ""}
+        ${it.exported_wav_name ? `<div class="muted-text mono" style="font-size:11px;">已导出到本机下载：${escapeHtml(it.exported_wav_name)}</div>` : ""}
+        ${audioHtml}
+        ${it.wav_path ? `<div class="muted-text mono" style="font-size:11px;">路径：${escapeHtml(it.wav_path)}</div>` : ""}
+      `;
+      host.appendChild(card);
+    });
+  }
+
+  function clearLocalHistory() {
+    if (!confirm("确定清空保存在当前浏览器里的所有本机历史记录吗？（不会影响已下载的 .wav 文件）")) return;
+    try {
+      localStorage.removeItem(LOCAL_HISTORY_KEY);
+    } catch (_) {}
+    loadHistory();
+  }
+
+  async function loadHistory() {
+    const host = $("historyList");
+    if (state.backendMode === "checking") return;
+    if (state.backendMode === "static_offline") {
+      const items = readLocalJson(LOCAL_HISTORY_KEY, []);
+      renderHistoryCards(host, Array.isArray(items) ? items : [], true);
+      return;
+    }
+    try {
+      const resp = await fetch("/api/recordings");
+      const data = await resp.json();
+      if (data.recordings_dir) {
+        state.recordingsDir = data.recordings_dir;
+        $("stripDir").textContent = data.recordings_dir;
+      }
+      renderHistoryCards(host, data.items || [], false);
+    } catch (err) {
+      host.innerHTML = `<div class="empty-state">加载记录失败：${escapeHtml(err.message || err)}</div>`;
+    }
+  }
+
+  // Canvas 高清 DPR 自适配与绘制循环
+  function syncCanvasSize(canvas) {
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const cssW = Math.round(rect.width);
+    const cssH = Math.round(rect.height);
+    if (cssW <= 0 || cssH <= 0) return null;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const targetW = Math.round(cssW * dpr);
+    const targetH = Math.round(cssH * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w: cssW, h: cssH };
+  }
+
+  function getGridLeftPad(w) {
+    return w < 460 ? 58 : GRID_LEFT_PAD;
+  }
+
+  function drawBreathCanvas() {
+    const sized = syncCanvasSize($("breathCanvas"));
+    if (!sized) return;
+    const { ctx, w, h } = sized;
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.strokeStyle = "#222730";
+    ctx.lineWidth = 1;
+    [0.25, 0.5, 0.75].forEach((r) => {
+      ctx.beginPath();
+      ctx.moveTo(0, h * r);
+      ctx.lineTo(w, h * r);
+      ctx.stroke();
+    });
+
+    const data = state.breathHistory;
+    if (data.length === 0) {
+      ctx.fillStyle = "#6c7480";
+      ctx.font = w < 460 ? "12px Microsoft YaHei UI, sans-serif" : "13px Microsoft YaHei UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(
+        w < 460 ? "点「开始计时」发「嘶——」音查看气流平稳度" : "点左侧「开始计时」并发「嘶——」音，这里会画出你的气流平稳度",
+        w / 2,
+        h / 2
+      );
+      return;
+    }
+
+    ctx.strokeStyle = "#e5a952";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    const step = w / Math.max(1, data.length - 1);
+    data.forEach((v, idx) => {
+      const x = idx * step;
+      const y = h - 18 - v * (h - 36);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+
+  function drawPitchGrid(ctx, w, h, minMidi, maxMidi) {
+    const leftPad = getGridLeftPad(w);
+    const gridNotes = [36, 43, 48, 52, 55, 60, 64, 67, 72, 76, 84]; // C2~C6 关键参考线
+    ctx.font = w < 460 ? '10px "Microsoft YaHei UI", Consolas, sans-serif' : '11px "Microsoft YaHei UI", Consolas, sans-serif';
+    ctx.textAlign = "left";
+
+    gridNotes.forEach((m) => {
+      if (m < minMidi || m > maxMidi) return;
+      const y = h - ((m - minMidi) / (maxMidi - minMidi)) * (h - 24) - 12;
+      ctx.strokeStyle = m === 60 ? "rgba(229,169,82,0.32)" : "#1e232b";
+      ctx.lineWidth = m === 60 ? 1.5 : 1;
+      ctx.beginPath();
+      ctx.moveTo(leftPad - 4, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+
+      const info = freqToNoteInfo(midiToFreq(m));
+      const oct = Math.floor(m / 12) - 1;
+      const s = SOLFEGE_SHORT[((m % 12) + 12) % 12];
+      const label = `${octaveTag(oct)}${s}·${info.note}`;
+      ctx.fillStyle = m === 60 ? "#e5a952" : "#7c8594";
+      ctx.fillText(label, 5, y + 4);
+    });
+  }
+
+  function drawCurve(ctx, w, h, points, minMidi, maxMidi, emptyHint, emptyHintShort) {
+    const leftPad = getGridLeftPad(w);
+    if (!points || points.length === 0 || points.every((p) => p === null)) {
+      ctx.fillStyle = "#6c7480";
+      ctx.font = w < 460 ? "12px Microsoft YaHei UI, sans-serif" : "13px Microsoft YaHei UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(w < 460 && emptyHintShort ? emptyHintShort : emptyHint, (w + leftPad) / 2, h / 2);
+      return;
+    }
+
+    const drawW = w - leftPad - 10;
+    const step = drawW / Math.max(1, points.length - 1);
+
+    ctx.strokeStyle = "#34d399";
+    ctx.lineWidth = w < 460 ? 2.6 : 3;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+
+    let drawing = false;
+    ctx.beginPath();
+    points.forEach((m, i) => {
+      if (m === null || m < minMidi || m > maxMidi) {
+        drawing = false;
+        return;
+      }
+      const x = leftPad + i * step;
+      const y = h - ((m - minMidi) / (maxMidi - minMidi)) * (h - 24) - 12;
+      if (!drawing) {
+        ctx.moveTo(x, y);
+        drawing = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+    });
+    ctx.stroke();
+  }
+
+  function drawRangeCanvas() {
+    const sized = syncCanvasSize($("rangeCanvas"));
+    if (!sized) return;
+    const { ctx, w, h } = sized;
+    ctx.clearRect(0, 0, w, h);
+
+    const minMidi = 36;
+    const maxMidi = 84;
+    drawPitchGrid(ctx, w, h, minMidi, maxMidi);
+    drawCurve(
+      ctx,
+      w,
+      h,
+      state.rangeCurve,
+      minMidi,
+      maxMidi,
+      "开启上方按钮后，哼出低音到高音，音高线会在这里画出",
+      "点下方开始按钮，哼出低音到高音"
+    );
+  }
+
+  function drawRecordPitchCanvas() {
+    const sized = syncCanvasSize($("recordPitchCanvas"));
+    if (!sized) return;
+    const { ctx, w, h } = sized;
+    ctx.clearRect(0, 0, w, h);
+
+    const minMidi = 40; // E2
+    const maxMidi = 76; // E5
+    const leftPad = getGridLeftPad(w);
+    drawPitchGrid(ctx, w, h, minMidi, maxMidi);
+
+    // 若刚点击了标准参考键，画一条水平虚线方便对齐 3 秒
+    if (state.targetRefMidi !== null && (state.demoMode || performance.now() < state.targetRefExpireAt)) {
+      const m = state.targetRefMidi;
+      const y = h - ((m - minMidi) / (maxMidi - minMidi)) * (h - 24) - 12;
+      ctx.save();
+      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = "#e5a952";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(leftPad, y);
+      ctx.lineTo(w - 8, y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    drawCurve(
+      ctx,
+      w,
+      h,
+      state.recordCurve,
+      minMidi,
+      maxMidi,
+      "启用麦克风后开口哼唱，这里会实时显示你的音高线（稳住 3 秒成直线）",
+      "开启麦后开口哼唱，稳住 3 秒成直线"
+    );
+  }
+
+  function renderLoop() {
+    if (state.activeTab === "breath") drawBreathCanvas();
+    if (state.activeTab === "range") drawRangeCanvas();
+    if (state.activeTab === "record") drawRecordPitchCanvas();
+    requestAnimationFrame(renderLoop);
+  }
+
+  function switchTab(tabName) {
+    state.activeTab = tabName;
+    document.querySelectorAll(".tab-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tab === tabName);
+    });
+    document.querySelectorAll(".tab-panel").forEach((p) => {
+      p.classList.toggle("active", p.id === `tab-${tabName}`);
+    });
+    if (tabName === "history") loadHistory();
+  }
+
+  // Headless Edge 无麦截屏演示钩子（仅 URL 含 ?demo=1 时生效）
+  function applyDemoHookIfRequested() {
+    const params = new URLSearchParams(location.search);
+    const tab = params.get("tab");
+    if (tab && ["breath", "range", "record", "history"].includes(tab)) {
+      switchTab(tab);
+    }
+    if (params.get("demo") !== "1") return;
+
+    state.demoMode = true;
+    $("demoBadge").classList.remove("hidden");
+    $("denoiseBadge").textContent = "已强制关闭浏览器降噪";
+    $("denoiseBadge").className = "badge badge-ok";
+    $("micSelect").innerHTML = `
+      <option value="demo-razer" selected>麦克风 (Razer Kraken Kitty V2 Pro)</option>
+      <option value="demo-nv">麦克风 (NVIDIA Broadcast)</option>
+    `;
+    $("meterFill").style.width = "64%";
+    $("meterDb").textContent = "-18 dB";
+
+    state.lockedBreathSec = 16.4;
+    state.breathElapsed = 16.4;
+    $("breathTimer").innerHTML = `16.4 <small>秒</small>`;
+    $("breathRating").textContent = rateBreath(16.4).text;
+    $("breathRating").style.color = "var(--ok)";
+    $("stripBreath").textContent = "16.4 秒";
+    for (let i = 0; i < 120; i++) {
+      state.breathHistory.push(0.48 + Math.sin(i * 0.14) * 0.05);
+    }
+
+    state.rangeMinMidi = 48; // C3
+    state.rangeMinHz = midiToFreq(48);
+    state.rangeMaxMidi = 64; // E4
+    state.rangeMaxHz = midiToFreq(64);
+    state.lockedRange = { low_note: "C3", high_note: "E4", low_hz: 130.8, high_hz: 329.6 };
+    $("stripRange").textContent = `${noteToPlain("C3")} ~ ${noteToPlain("E4")}`;
+    renderRangeOutputs();
+    for (let i = 0; i < 110; i++) {
+      state.rangeCurve.push(48 + Math.sin(i * 0.05) * 8 + 8);
+    }
+
+    state.liveNote = freqToNoteInfo(midiToFreq(60) * 1.004);
+    state.liveHz = state.liveNote.freq;
+    state.liveDb = -18;
+    updateLiveMeterUI();
+
+    state.targetRefMidi = 60; // C4 参考线
+    for (let i = 0; i < 130; i++) {
+      const m = 55 + Math.sin(i * 0.08) * 3 + (i > 75 ? 5 - Math.sin(i * 0.2) * 0.15 : 0);
+      state.recordCurve.push(m);
+    }
+    $("recTargetInfo").textContent = `目标参考线：${noteToPlainWithCode("C4")} · 261.6 Hz`;
+    $("recStatsLine").textContent = `本地唱段初筛：覆盖 ${noteToPlainWithCode("G3")} ~ ${noteToPlainWithCode("C4")} · 音分偏差±25内占比 86%（点右侧保存后可直接给 AI 听音面诊）`;
+  }
+
+  function init() {
+    if (location.protocol === "file:") {
+      $("fileBanner").classList.remove("hidden");
+    }
+
+    buildRefKeyboard();
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    });
+
+    $("micSelect").addEventListener("change", () => {
+      state.selectedMicId = $("micSelect").value;
+      state.selectedMicLabel = $("micSelect").selectedOptions[0]?.textContent || "";
+      updateMicWarning();
+      if (state.micActive) startMicrophone(false);
+    });
+
+    $("btnMicToggle").addEventListener("click", () => startMicrophone(!state.micActive));
+    $("btnBreathStart").addEventListener("click", toggleBreathTimer);
+    $("btnBreathLock").addEventListener("click", lockBreathScore);
+    $("btnBreathSaveOnly").addEventListener("click", () => saveCheckupOnly($("breathSaveMsg")));
+
+    $("btnRangeScan").addEventListener("click", toggleRangeScan);
+    $("btnRangeReset").addEventListener("click", resetRangeScan);
+    $("btnRangeLock").addEventListener("click", lockRangeScore);
+    $("btnRangeSaveOnly").addEventListener("click", () => saveCheckupOnly($("rangeSaveMsg")));
+
+    $("metroSlider").addEventListener("input", () => {
+      state.metroBpm = Number($("metroSlider").value);
+      $("metroBpmVal").textContent = `${state.metroBpm} BPM`;
+      if (state.metroRunning) {
+        clearInterval(state.metroTimerId);
+        state.metroTimerId = setInterval(playMetroTick, Math.round(60000 / state.metroBpm));
+      }
+    });
+    $("btnMetroToggle").addEventListener("click", toggleMetronome);
+
+    $("tagPreset").addEventListener("change", () => {
+      $("customTagWrap").style.display = $("tagPreset").value === "custom" ? "flex" : "none";
+    });
+    $("btnRecordToggle").addEventListener("click", toggleRecording);
+    $("btnSaveTake").addEventListener("click", saveRecordingToServer);
+    $("btnDownloadWav").addEventListener("click", downloadWavRecording);
+    $("btnRefreshHistory").addEventListener("click", loadHistory);
+    $("btnClearLocalHistory").addEventListener("click", clearLocalHistory);
+
+    const installBtn = $("btnInstallPwa");
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      state.deferredInstallPrompt = e;
+      if (installBtn) installBtn.classList.remove("hidden");
+    });
+    if (installBtn) {
+      installBtn.addEventListener("click", async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!state.deferredInstallPrompt) return;
+        state.deferredInstallPrompt.prompt();
+        await state.deferredInstallPrompt.userChoice.catch(() => {});
+        state.deferredInstallPrompt = null;
+        installBtn.classList.add("hidden");
+      });
+    }
+    window.addEventListener("appinstalled", () => {
+      state.deferredInstallPrompt = null;
+      if (installBtn) installBtn.classList.add("hidden");
+    });
+
+    // 空格键快捷启停气息计时（仅在 Tab 1 且焦点不在输入框时）
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space" && state.activeTab === "breath") {
+        const tag = (document.activeElement?.tagName || "").toUpperCase();
+        if (!["INPUT", "SELECT", "TEXTAREA", "BUTTON"].includes(tag)) {
+          e.preventDefault();
+          toggleBreathTimer();
+        }
+      }
+    });
+
+    const isDemo = new URLSearchParams(location.search).get("demo") === "1";
+    if (!isDemo && navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+      refreshMicList(true).catch(() => {});
+    }
+    applyDemoHookIfRequested();
+    if (!isDemo) {
+      restoreLocalBaseline();
+    }
+    detectBackend().then(() => {
+      applyBackendModeUI();
+      if (!isDemo) {
+        loadHistory();
+      } else if (state.activeTab === "history") {
+        loadHistory();
+      }
+    });
+    requestAnimationFrame(renderLoop);
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();

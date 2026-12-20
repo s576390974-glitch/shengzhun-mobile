@@ -119,14 +119,14 @@
 
   <nav class="tabs" role="tablist" aria-label="功能切换">
     <button class="tab-btn active" type="button" data-tab="breath" role="tab">
-      <span class="tab-label-pc">气息底盘</span>
+      <span class="tab-label-pc">发声与气息</span>
       <span class="tab-label-mb">
         <svg class="tab-svg" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3 8h11a2.5 2.5 0 1 0-2.5-2.5" />
           <path d="M3 12h15a3 3 0 1 1-3 3" />
           <path d="M3 16h7a2 2 0 1 1-2 2" />
         </svg>
-        <span class="tab-txt">气息</span>
+        <span class="tab-txt">发声</span>
       </span>
     </button>
     <button class="tab-btn" type="button" data-tab="range" role="tab">
@@ -171,18 +171,46 @@
                 <path d="M3 9h10a2.5 2.5 0 1 0-2.5-2.5M3 13.5h14.5a2.5 2.5 0 1 1-2.5 2.5" />
               </svg>
             </span>
-            <h2>唱前 30 秒松喉开嗓</h2>
-            <span id="warmupStageBadge" class="badge badge-gold">叹气 → 轻哼 → 说话位</span>
+            <h2>零基础 4 步学正确发声</h2>
+            <span id="warmupStageBadge" class="badge badge-gold">4 步 × 30 秒</span>
           </div>
           <div class="warmup-actions">
-            <span id="warmupTimer" class="chip mono">30s</span>
-            <button id="btnWarmupToggle" type="button" class="btn btn-outline btn-sm">开始 30 秒引导</button>
+            <span id="warmupTimer" class="chip mono">02:00</span>
+            <button id="btnWarmupToggle" type="button" class="btn btn-primary btn-sm">连练 2 分钟</button>
           </div>
         </div>
-        <div id="warmupStepText" class="warmup-text">唱前花 30 秒把喉咙松开，再测气息或练音准不容易挤卡</div>
+
+        <div class="voice-step-tabs" role="tablist" aria-label="发声训练步骤">
+          <button type="button" class="voice-step-btn active" data-vstep="0" role="tab">1 叹气松喉</button>
+          <button type="button" class="voice-step-btn" data-vstep="1" role="tab">2 闭嘴哼鸣</button>
+          <button type="button" class="voice-step-btn" data-vstep="2" role="tab">3 说话位开口</button>
+          <button type="button" class="voice-step-btn" data-vstep="3" role="tab">4 气泡放松</button>
+        </div>
+
+        <div class="voice-step-body">
+          <div id="warmupStepText" class="warmup-text">像忙完一天长长叹口气，轻发「哈——」或「唉——」，肩膀彻底垮下来，别憋气。</div>
+          <div class="voice-check-rows">
+            <div class="voice-check-item voice-check-ok"><strong>做对体感</strong><span id="voiceRightText">手轻摸脖子前面，喉结不往上顶、不发硬，声音是被气轻送出来的</span></div>
+            <div class="voice-check-item voice-check-bad"><strong>避坑误区</strong><span id="voiceAvoidText">耸肩往胸口猛吸气，或喉咙绷紧硬挤出声</span></div>
+          </div>
+          <div class="voice-action-row">
+            <button id="btnVoicePlayCue" type="button" class="btn btn-outline btn-sm">听松弛叹气示范音</button>
+            <span id="breathSolidityBadge" class="badge badge-muted solidity-badge" title="基于麦克风波形周期性与响度的纯本地声学参考，非医学判断">声质：待发声</span>
+          </div>
+        </div>
+
         <div class="warmup-track">
           <div id="warmupProgressFill" class="warmup-fill"></div>
         </div>
+
+        <details class="voice-selfcheck">
+          <summary>3 秒自查：怎么判断自己发声对不对？</summary>
+          <ul>
+            <li><strong>发对了：</strong>声音像说话一样自然顺畅，唱完几句脖子松、鼻梁/上唇微麻，不干不紧。</li>
+            <li><strong>发虚漏气：</strong>声音散、嘶气重、撑不长 → 回到第 2 步轻哼找实心震动再开口。</li>
+            <li><strong>大白嗓卡喉：</strong>嗓子发紧发累、越唱越硬 → 立刻停下做第 1 步叹气放松，痛或嘶哑多喝温水停练。</li>
+          </ul>
+        </details>
       </div>
 
       <div class="grid-two">
@@ -231,7 +259,10 @@
         <div class="card">
           <div class="card-head">
             <h2>实时音高与准度标尺</h2>
-            <span class="chip">稳住 0.25 秒记入范围</span>
+            <div class="card-head-tools">
+              <span class="chip">稳住 0.25 秒记入范围</span>
+              <button type="button" class="btn btn-outline btn-sm jump-voice-btn" data-jump-voice="1">不会发声？4 步跟练 →</button>
+            </div>
           </div>
 
           <div class="pitch-hero">
@@ -345,6 +376,7 @@
             <span id="recLiveHz" class="muted-text mono">-- Hz</span>
             <span id="recSolidityBadge" class="badge badge-muted solidity-badge" title="基于麦克风波形周期性与响度的纯本地声学参考，非医学判断">声质：待发声</span>
             <span id="recTargetInfo" class="muted-text">点下方参考键画出目标参考线</span>
+            <button type="button" class="btn btn-outline btn-sm jump-voice-btn" data-jump-voice="1">不会发声？4 步跟练 →</button>
           </div>
         </div>
         <canvas id="recordPitchCanvas" class="viz-canvas viz-tall" width="1280" height="270"></canvas>

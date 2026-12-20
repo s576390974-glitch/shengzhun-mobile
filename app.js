@@ -11,10 +11,52 @@
   const MAX_LOCAL_HISTORY = 50;
   const RANGE_SCALE = [40, 41, 43, 45, 47, 48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72];
   const RANGE_START_IDX = 9; // G3 (低5·Sol / 196Hz) 男声舒适说话中间起点
+  const WARMUP_TOTAL_SEC = 120;
   const WARMUP_STEPS = [
-    { start: 0, end: 10, badge: "第 1 段 · 轻轻叹气", text: "像累了一天轻叹口气「哈——」，下巴和肩膀放沉，别压嗓子" },
-    { start: 10, end: 20, badge: "第 2 段 · 闭嘴轻哼", text: "嘴唇轻合发「嗯——」，感觉鼻梁和上唇微微发麻就行，别硬顶" },
-    { start: 20, end: 30, badge: "第 3 段 · 说话位置", text: "用轻快「自言自语」的语气念「今天挺好」，找到不费嗓子的自然位" }
+    {
+      start: 0,
+      end: 30,
+      badge: "第 1 步 · 叹气松喉",
+      text: "像忙完一天长长叹口气，轻发「哈——」或「唉——」，肩膀彻底垮下来，别憋气。",
+      right: "手轻摸脖子前面，喉结不往上顶、不发硬，声音是被气轻送出来的",
+      avoid: "耸肩往胸口猛吸气，或喉咙绷紧硬挤出声",
+      cueType: "sigh",
+      cueMidi: 52,
+      cueLabel: "听松弛叹气示范音"
+    },
+    {
+      start: 30,
+      end: 60,
+      badge: "第 2 步 · 闭嘴哼鸣",
+      text: "上下牙微松、嘴唇轻闭，像吃到好吃的轻哼「嗯——」，跟着本步参考音稳住 3 秒。",
+      right: "鼻梁两侧或上嘴唇微微发麻发震，喉咙几乎没费力感",
+      avoid: "咬紧后槽牙，或使劲喊把声带压死",
+      cueType: "tone",
+      cueMidi: 55,
+      cueLabel: "播哼鸣参考音（低5·Sol）"
+    },
+    {
+      start: 60,
+      end: 90,
+      badge: "第 3 步 · 说话位开口",
+      text: "先闭嘴「嗯——」1 秒找鼻梁微麻，位置别掉，再轻轻张嘴滑成「嗯→ma / 嗯→啊」，像跟朋友自言自语。",
+      right: "张嘴瞬间不掉回喉咙变干瘪大白嗓，右侧声质标亮「实心稳 / 较自然」",
+      avoid: "漏气发虚的悄悄话，或往前硬顶的大白嗓",
+      cueType: "tone",
+      cueMidi: 57,
+      cueLabel: "播开口参考音（低6·La）"
+    },
+    {
+      start: 90,
+      end: 120,
+      badge: "第 4 步 · 气泡/唇颤放松",
+      text: "彻底放松发早起「呃…（咕噜咕噜气泡音）」或吹嘴皮「嘟噜噜」，给声带做 30 秒轻按摩。",
+      right: "做完喉咙松快不累；若感刺痛、干痒或嘶哑必须立刻停练喝温水",
+      avoid: "用力憋气硬压出粗哑卡顿声",
+      cueType: "tone",
+      cueMidi: 53,
+      cueLabel: "播放松参考音（低4·Fa）"
+    }
   ];
   const SONG_CUES = {
     xiaochou: "入歌：先轻叹口气，用「自言自语」的松弛位置轻吐进主歌",
@@ -61,7 +103,8 @@
     liveNote: null,
     liveSolidity: { text: "声质：待发声", cls: "badge-muted" },
 
-    // Tab 1: 30 秒松喉开嗓引导
+    // Tab 1: 4 步学正确发声（每步 30 秒，总计 2 分钟）
+    selectedVoiceStep: 0,
     warmupRunning: false,
     warmupStartMs: 0,
     warmupStageIdx: -1,
@@ -793,16 +836,13 @@
     $("recLiveHz").textContent = isEarBlind ? "-- Hz" : hzTxt;
 
     const sol = state.liveSolidity || { text: "声质：待发声", cls: "badge-muted" };
-    const rSol = $("rangeSolidityBadge");
-    if (rSol) {
-      rSol.textContent = sol.text;
-      rSol.className = `badge ${sol.cls} solidity-badge`;
-    }
-    const cSol = $("recSolidityBadge");
-    if (cSol) {
-      cSol.textContent = sol.text;
-      cSol.className = `badge ${sol.cls} solidity-badge`;
-    }
+    ["breathSolidityBadge", "rangeSolidityBadge", "recSolidityBadge"].forEach((id) => {
+      const el = $(id);
+      if (el) {
+        el.textContent = sol.text;
+        el.className = `badge ${sol.cls} solidity-badge`;
+      }
+    });
 
     if (state.liveNote) {
       const c = state.liveNote.cents;
@@ -819,7 +859,65 @@
     }
   }
 
-  // Tab 1: 30 秒松喉开嗓引导
+  // Tab 1: 零基础 4 步学正确发声（可点步跟练 + 2 分钟自动连练）
+  function selectVoiceStep(idx, syncTimer) {
+    const safeIdx = Math.max(0, Math.min(WARMUP_STEPS.length - 1, idx));
+    state.selectedVoiceStep = safeIdx;
+    const st = WARMUP_STEPS[safeIdx];
+    document.querySelectorAll(".voice-step-btn").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.vstep) === safeIdx);
+    });
+    $("warmupStepText").textContent = st.text;
+    const rightEl = $("voiceRightText");
+    if (rightEl) rightEl.textContent = st.right;
+    const avoidEl = $("voiceAvoidText");
+    if (avoidEl) avoidEl.textContent = st.avoid;
+    const cueBtn = $("btnVoicePlayCue");
+    if (cueBtn) cueBtn.textContent = st.cueLabel;
+
+    if (syncTimer && state.warmupRunning) {
+      state.warmupStartMs = performance.now() - st.start * 1000;
+      state.warmupStageIdx = safeIdx;
+      $("warmupStageBadge").textContent = st.badge;
+      $("warmupStageBadge").className = "badge badge-gold";
+      $("warmupTimer").textContent = formatMmSs(WARMUP_TOTAL_SEC - st.start);
+      $("warmupProgressFill").style.width = `${((st.start / WARMUP_TOTAL_SEC) * 100).toFixed(1)}%`;
+    }
+  }
+
+  function playVoiceStepCue() {
+    const st = WARMUP_STEPS[state.selectedVoiceStep] || WARMUP_STEPS[0];
+    if (st.cueType === "sigh") {
+      try {
+        const ctx = ensureAudioCtx();
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const sub = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const fHi = midiToFreq(55); // 低5·Sol
+        const fLo = midiToFreq(52); // 低3·Mi，柔和叹气下滑
+        osc.type = "triangle";
+        sub.type = "sine";
+        osc.frequency.setValueAtTime(fHi, now);
+        osc.frequency.exponentialRampToValueAtTime(fLo, now + 0.95);
+        sub.frequency.setValueAtTime(fHi, now);
+        sub.frequency.exponentialRampToValueAtTime(fLo, now + 0.95);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.16, now + 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.15);
+        osc.connect(gain);
+        sub.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        sub.start(now);
+        osc.stop(now + 1.18);
+        sub.stop(now + 1.18);
+      } catch (_) {}
+    } else {
+      playPureTone(st.cueMidi, 1.3);
+    }
+  }
+
   function playWarmupChime(freq) {
     try {
       const ctx = ensureAudioCtx();
@@ -842,21 +940,20 @@
     state.warmupRunning = false;
     state.warmupStageIdx = -1;
     clearInterval(state.warmupTimerId);
-    $("btnWarmupToggle").textContent = completed ? "再做一遍 30 秒" : "开始 30 秒引导";
-    $("btnWarmupToggle").className = "btn btn-outline btn-sm";
+    $("btnWarmupToggle").textContent = completed ? "再练一遍 2 分钟" : "连练 2 分钟";
+    $("btnWarmupToggle").className = "btn btn-primary btn-sm";
     if (completed) {
       $("warmupTimer").textContent = "完成";
-      $("warmupStageBadge").textContent = "已松喉 ✓";
+      $("warmupStageBadge").textContent = "已开嗓 ✓";
       $("warmupStageBadge").className = "badge badge-ok";
-      $("warmupStepText").textContent = "准备好了！接下来测「嘶音」气息或直接去「练音准」更容易稳住。";
       $("warmupProgressFill").style.width = "100%";
       playWarmupChime(659.25);
     } else {
-      $("warmupTimer").textContent = "30s";
-      $("warmupStageBadge").textContent = "叹气 → 轻哼 → 说话位";
+      $("warmupTimer").textContent = "02:00";
+      $("warmupStageBadge").textContent = "4 步 × 30 秒";
       $("warmupStageBadge").className = "badge badge-gold";
-      $("warmupStepText").textContent = "唱前花 30 秒把喉咙松开，再测气息或练音准不容易挤卡";
       $("warmupProgressFill").style.width = "0%";
+      selectVoiceStep(state.selectedVoiceStep, false);
     }
   }
 
@@ -868,31 +965,31 @@
     state.warmupRunning = true;
     state.warmupStartMs = performance.now();
     state.warmupStageIdx = -1;
-    $("btnWarmupToggle").textContent = "停止引导";
+    $("btnWarmupToggle").textContent = "停止连练";
     $("btnWarmupToggle").className = "btn btn-danger btn-sm";
     clearInterval(state.warmupTimerId);
 
     const tick = () => {
       const elapsed = (performance.now() - state.warmupStartMs) / 1000;
-      if (elapsed >= 30) {
+      if (elapsed >= WARMUP_TOTAL_SEC) {
         stopWarmup(true);
         return;
       }
-      const left = Math.ceil(30 - elapsed);
-      $("warmupTimer").textContent = `${left}s`;
-      $("warmupProgressFill").style.width = `${((elapsed / 30) * 100).toFixed(1)}%`;
-      const idx = Math.min(WARMUP_STEPS.length - 1, Math.floor(elapsed / 10));
+      const left = Math.ceil(WARMUP_TOTAL_SEC - elapsed);
+      $("warmupTimer").textContent = formatMmSs(left);
+      $("warmupProgressFill").style.width = `${((elapsed / WARMUP_TOTAL_SEC) * 100).toFixed(1)}%`;
+      const idx = Math.min(WARMUP_STEPS.length - 1, Math.floor(elapsed / 30));
       if (idx !== state.warmupStageIdx) {
         state.warmupStageIdx = idx;
-        const st = WARMUP_STEPS[idx];
-        $("warmupStageBadge").textContent = st.badge;
+        selectVoiceStep(idx, false);
+        $("warmupStageBadge").textContent = WARMUP_STEPS[idx].badge;
         $("warmupStageBadge").className = "badge badge-gold";
-        $("warmupStepText").textContent = st.text;
-        playWarmupChime(idx === 0 ? 392 : idx === 1 ? 440 : 523.25);
+        const chimes = [392, 440, 493.88, 523.25];
+        playWarmupChime(chimes[idx] || 440);
       }
     };
     tick();
-    state.warmupTimerId = setInterval(tick, 100);
+    state.warmupTimerId = setInterval(tick, 120);
   }
 
   // Tab 1: 气息底盘
@@ -2420,6 +2517,19 @@
 
     $("btnMicToggle").addEventListener("click", () => startMicrophone(!state.micActive));
     $("btnWarmupToggle").addEventListener("click", toggleWarmup);
+    document.querySelectorAll(".voice-step-btn").forEach((btn) => {
+      btn.addEventListener("click", () => selectVoiceStep(Number(btn.dataset.vstep), true));
+    });
+    const voiceCueBtn = $("btnVoicePlayCue");
+    if (voiceCueBtn) voiceCueBtn.addEventListener("click", playVoiceStepCue);
+    document.querySelectorAll(".jump-voice-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        switchTab("breath");
+        const card = $("warmupCard");
+        if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+    selectVoiceStep(0, false);
     $("btnBreathStart").addEventListener("click", toggleBreathTimer);
     $("btnBreathLock").addEventListener("click", lockBreathScore);
     $("btnBreathSaveOnly").addEventListener("click", () => saveCheckupOnly($("breathSaveMsg")));

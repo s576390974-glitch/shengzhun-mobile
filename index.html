@@ -184,7 +184,7 @@
           <button type="button" class="voice-step-btn active" data-vstep="0" role="tab">1 叹气松喉</button>
           <button type="button" class="voice-step-btn" data-vstep="1" role="tab">2 闭嘴哼鸣</button>
           <button type="button" class="voice-step-btn" data-vstep="2" role="tab">3 说话位开口</button>
-          <button type="button" class="voice-step-btn" data-vstep="3" role="tab">4 气泡放松</button>
+          <button type="button" class="voice-step-btn" data-vstep="3" role="tab">4 唇颤放松</button>
         </div>
 
         <div class="voice-step-body">
@@ -194,7 +194,13 @@
             <div class="voice-check-item voice-check-bad"><strong>避坑误区</strong><span id="voiceAvoidText">耸肩往胸口猛吸气，或喉咙绷紧硬挤出声</span></div>
           </div>
           <div class="voice-action-row">
-            <button id="btnVoicePlayCue" type="button" class="btn btn-outline btn-sm">听松弛叹气示范音</button>
+            <div class="voice-cue-controls">
+              <button id="btnVoicePlayCue" type="button" class="btn btn-outline btn-sm">▶ 听真人叹气示范</button>
+              <button id="btnVoicePlayPitch" type="button" class="btn btn-ghost btn-sm hidden">定音高 · 低5·Sol</button>
+            </div>
+          </div>
+          <div class="voice-meta-row">
+            <div id="voiceCueMeta" class="voice-cue-meta">真人示范约 2.1 秒（CC0 · 离线可播）</div>
             <span id="breathSolidityBadge" class="badge badge-muted solidity-badge" title="基于麦克风波形周期性与响度的纯本地声学参考，非医学判断">声质：待发声</span>
           </div>
         </div>

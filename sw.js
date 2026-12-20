@@ -1,4 +1,4 @@
-const CACHE_NAME = "shengzhun-static-v5";
+const CACHE_NAME = "shengzhun-static-v6";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
@@ -7,7 +7,11 @@ const STATIC_ASSETS = [
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
-  "./icon-512.png"
+  "./icon-512.png",
+  "./audio/step1_sigh.mp3",
+  "./audio/step2_hum.mp3",
+  "./audio/step3_open.mp3",
+  "./audio/step4_relax.mp3"
 ];
 
 self.addEventListener("install", (event) => {

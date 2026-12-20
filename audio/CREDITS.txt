@@ -1,0 +1,43 @@
+# 声准 Tab 1 四步发声真人示范音版权与溯源说明（CREDITS）
+
+以下 4 段真人示范音均源自 Freesound 官方页面核实为 **Creative Commons 0 (CC0 1.0 Public Domain Dedication)** 的无版权录音，可免费使用、裁剪、离线打包与公开分发，无需署名（此处仅作透明溯源留档）。
+
+生成与处理规格：单声道 `mono`、`44100 Hz`、`MP3 64 kbps`、高通去低频轰隆声、首尾淡入淡出、响度归一化（`loudnorm I=-16 TP=-1.5`）。
+
+---
+
+1. `step1_sigh.mp3`（第 1 步 · 叹气松喉，2.09s，16,971 B）
+   - 原名：`satisfiedSigh.wav`
+   - 作者：`garynoden`（Freesound #334061）
+   - 协议：`CC0 1.0` (`https://creativecommons.org/publicdomain/zero/1.0/`)
+   - 原页面：`https://freesound.org/people/garynoden/sounds/334061/`
+   - 裁剪区间：`0.00s ~ 2.05s`（高通 `70 Hz`，`mean -20.5 dB / max -2.2 dB`）
+   - 听感：自然松弛的男声叹气（RODE NT1-A 近讲录制），无紧张/惊恐感。
+
+2. `step2_hum.mp3`（第 2 步 · 闭嘴哼鸣，3.03s，24,494 B）
+   - 原名：`Humming C D A for alexggqs`
+   - 作者：`drotzruhn`（Freesound #439504）
+   - 协议：`CC0 1.0` (`https://creativecommons.org/publicdomain/zero/1.0/`)
+   - 原页面：`https://freesound.org/people/drotzruhn/sounds/439504/`
+   - 裁剪区间：`7.28s ~ 10.28s`（平稳单音闭嘴鼻腔哼鸣段，高通 `70 Hz`，`mean -15.6 dB / max -9.5 dB`）
+   - 听感：干净平稳、无背景杂音的纯人声「嗯——」闭嘴哼鸣单音。
+
+3. `step3_open.mp3`（第 3 步 · 说话位开口，2.59s，20,941 B）
+   - 原名：`Vowels - 30s French Male L=Sternum R=Mouth`
+   - 作者：`Sadiquecat`（Freesound #880743）
+   - 协议：`CC0 1.0` (`https://creativecommons.org/publicdomain/zero/1.0/`)
+   - 原页面：`https://freesound.org/people/Sadiquecat/sounds/880743/`
+   - 裁剪区间：仅取右声道（口麦 `pan=mono|c0=c1`），拼接 `55.42s ~ 56.40s` + `0.35s 静音间隔` + `57.85s ~ 59.07s`（高通 `70 Hz`，`mean -17.1 dB / max -2.2 dB`）
+   - 听感：松弛自然的男声连续两次「啊——」开口元音示范，无喊叫挤喉。
+
+4. `step4_relax.mp3`（第 4 步 · 带声唇颤放松，2.85s，23,031 B）
+   - 原名：`CRWDMisc_Voiced Lip Flapping_ShaneVincent_GSC24_XY-AKG214-96k.wav`
+   - 作者：`ShangusBurger`（Freesound #763861）
+   - 协议：`CC0 1.0` (`https://creativecommons.org/publicdomain/zero/1.0/`)
+   - 原页面：`https://freesound.org/people/ShangusBurger/sounds/763861/`
+   - 裁剪区间：`0.45s ~ 3.25s`（高通 `50 Hz`，`mean -16.6 dB / max -1.8 dB`）
+   - 听感：清晰饱满的棚录带声唇颤音「嘟噜噜」，比英语旁白气泡音更直观易模仿。
+
+---
+
+合计体积：4 个音频共 `85,437 B`（约 `83.4 KB`）。

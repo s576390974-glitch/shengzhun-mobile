@@ -20,42 +20,50 @@
       text: "像忙完一天长长叹口气，轻发「哈——」或「唉——」，肩膀彻底垮下来，别憋气。",
       right: "手轻摸脖子前面，喉结不往上顶、不发硬，声音是被气轻送出来的",
       avoid: "耸肩往胸口猛吸气，或喉咙绷紧硬挤出声",
-      cueType: "sigh",
-      cueMidi: 52,
-      cueLabel: "听松弛叹气示范音"
+      cueAudio: "./audio/step1_sigh.mp3",
+      cueLabel: "▶ 听真人叹气示范",
+      cueDurationHint: "约 2.1 秒",
+      cueMidi: null,
+      pitchLabel: ""
     },
     {
       start: 30,
       end: 60,
       badge: "第 2 步 · 闭嘴哼鸣",
-      text: "上下牙微松、嘴唇轻闭，像吃到好吃的轻哼「嗯——」，跟着本步参考音稳住 3 秒。",
+      text: "上下牙微松、嘴唇轻闭，像吃到好吃的轻哼「嗯——」，先听真人示范再按定音高稳住 3 秒。",
       right: "鼻梁两侧或上嘴唇微微发麻发震，喉咙几乎没费力感",
       avoid: "咬紧后槽牙，或使劲喊把声带压死",
-      cueType: "tone",
+      cueAudio: "./audio/step2_hum.mp3",
+      cueLabel: "▶ 听真人哼鸣示范",
+      cueDurationHint: "约 3.0 秒",
       cueMidi: 55,
-      cueLabel: "播哼鸣参考音（低5·Sol）"
+      pitchLabel: "定音高 · 低5·Sol"
     },
     {
       start: 60,
       end: 90,
       badge: "第 3 步 · 说话位开口",
-      text: "先闭嘴「嗯——」1 秒找鼻梁微麻，位置别掉，再轻轻张嘴滑成「嗯→ma / 嗯→啊」，像跟朋友自言自语。",
+      text: "先闭嘴「嗯——」1 秒找鼻梁微麻，位置别掉，再轻轻张嘴滑成「嗯→啊」，像跟朋友自言自语。",
       right: "张嘴瞬间不掉回喉咙变干瘪大白嗓，右侧声质标亮「实心稳 / 较自然」",
       avoid: "漏气发虚的悄悄话，或往前硬顶的大白嗓",
-      cueType: "tone",
+      cueAudio: "./audio/step3_open.mp3",
+      cueLabel: "▶ 听真人开口示范",
+      cueDurationHint: "约 2.6 秒",
       cueMidi: 57,
-      cueLabel: "播开口参考音（低6·La）"
+      pitchLabel: "定音高 · 低6·La"
     },
     {
       start: 90,
       end: 120,
-      badge: "第 4 步 · 气泡/唇颤放松",
-      text: "彻底放松发早起「呃…（咕噜咕噜气泡音）」或吹嘴皮「嘟噜噜」，给声带做 30 秒轻按摩。",
+      badge: "第 4 步 · 唇颤放松",
+      text: "彻底放松双唇，吹出匀气带声「嘟噜噜（唇颤）」，给声带做 30 秒轻按摩；也可改为早起气泡音。",
       right: "做完喉咙松快不累；若感刺痛、干痒或嘶哑必须立刻停练喝温水",
-      avoid: "用力憋气硬压出粗哑卡顿声",
-      cueType: "tone",
-      cueMidi: 53,
-      cueLabel: "播放松参考音（低4·Fa）"
+      avoid: "用力憋气硬吹，或双唇僵硬卡成干吼声",
+      cueAudio: "./audio/step4_relax.mp3",
+      cueLabel: "▶ 听真人唇颤示范",
+      cueDurationHint: "约 2.9 秒",
+      cueMidi: null,
+      pitchLabel: ""
     }
   ];
   const SONG_CUES = {
@@ -109,6 +117,10 @@
     warmupStartMs: 0,
     warmupStageIdx: -1,
     warmupTimerId: null,
+    voiceCueAudio: null,
+    voiceCuePlayingStep: -1,
+    voiceCuePlaySeq: 0,
+    voiceCueMuteUntil: 0,
 
     // Tab 1: 气息计时
     breathRunning: false,
@@ -835,12 +847,16 @@
     $("recLiveNote").textContent = isEarBlind ? "盲听中..." : noteWithCode;
     $("recLiveHz").textContent = isEarBlind ? "-- Hz" : hzTxt;
 
-    const sol = state.liveSolidity || { text: "声质：待发声", cls: "badge-muted" };
+    const isCuePlayingMute = state.micActive && performance.now() < state.voiceCueMuteUntil;
+    const sol = isCuePlayingMute
+      ? { text: "声质：播放示范中", cls: "badge-muted" }
+      : (state.liveSolidity || { text: "声质：待发声", cls: "badge-muted" });
     ["breathSolidityBadge", "rangeSolidityBadge", "recSolidityBadge"].forEach((id) => {
       const el = $(id);
       if (el) {
-        el.textContent = sol.text;
-        el.className = `badge ${sol.cls} solidity-badge`;
+        const useSol = id === "breathSolidityBadge" ? sol : (state.liveSolidity || { text: "声质：待发声", cls: "badge-muted" });
+        el.textContent = useSol.text;
+        el.className = `badge ${useSol.cls} solidity-badge`;
       }
     });
 
@@ -859,9 +875,79 @@
     }
   }
 
-  // Tab 1: 零基础 4 步学正确发声（可点步跟练 + 2 分钟自动连练）
+  // Tab 1: 零基础 4 步学正确发声（可点步跟练 + 2 分钟自动连练 + CC0 真人示范音）
+  function defaultVoiceCueMeta(st) {
+    return `真人示范${st.cueDurationHint || "约 3 秒"}（CC0 · 离线可播）`;
+  }
+
+  function resetVoiceCueButtonUI() {
+    const st = WARMUP_STEPS[state.selectedVoiceStep] || WARMUP_STEPS[0];
+    const cueBtn = $("btnVoicePlayCue");
+    if (cueBtn) {
+      cueBtn.textContent = st.cueLabel;
+      cueBtn.classList.remove("btn-playing");
+      cueBtn.setAttribute("aria-pressed", "false");
+    }
+    const metaEl = $("voiceCueMeta");
+    if (metaEl && !metaEl.dataset.err) {
+      metaEl.textContent = defaultVoiceCueMeta(st);
+    }
+  }
+
+  function stopVoiceStepCue(keepMuteTail) {
+    state.voiceCuePlaySeq += 1;
+    const wasPlaying = state.voiceCuePlayingStep !== -1;
+    state.voiceCuePlayingStep = -1;
+    if (state.voiceCueAudio) {
+      try {
+        state.voiceCueAudio.pause();
+        state.voiceCueAudio.currentTime = 0;
+      } catch (_) {}
+    }
+    if (keepMuteTail && wasPlaying) {
+      state.voiceCueMuteUntil = Math.max(state.voiceCueMuteUntil, performance.now() + 450);
+    } else if (!keepMuteTail) {
+      state.voiceCueMuteUntil = 0;
+    }
+    const metaEl = $("voiceCueMeta");
+    if (metaEl) delete metaEl.dataset.err;
+    resetVoiceCueButtonUI();
+  }
+
+  function ensureVoiceCueAudio() {
+    if (!state.voiceCueAudio) {
+      const audio = new Audio();
+      audio.preload = "auto";
+      audio.setAttribute("playsinline", "");
+      audio.addEventListener("ended", () => {
+        state.voiceCuePlayingStep = -1;
+        state.voiceCueMuteUntil = Math.max(state.voiceCueMuteUntil, performance.now() + 450);
+        const metaEl = $("voiceCueMeta");
+        if (metaEl) delete metaEl.dataset.err;
+        resetVoiceCueButtonUI();
+      });
+      audio.addEventListener("error", () => {
+        if (state.voiceCuePlayingStep === -1) return;
+        state.voiceCuePlayingStep = -1;
+        state.voiceCueMuteUntil = 0;
+        const metaEl = $("voiceCueMeta");
+        if (metaEl) {
+          metaEl.dataset.err = "1";
+          metaEl.textContent = "真人示范音加载失败，请联网刷新重试（可先按文字体感动作练习）";
+        }
+        resetVoiceCueButtonUI();
+      });
+      state.voiceCueAudio = audio;
+    }
+    return state.voiceCueAudio;
+  }
+
   function selectVoiceStep(idx, syncTimer) {
     const safeIdx = Math.max(0, Math.min(WARMUP_STEPS.length - 1, idx));
+    const prevIdx = state.selectedVoiceStep;
+    if (prevIdx !== safeIdx || state.voiceCuePlayingStep !== -1) {
+      stopVoiceStepCue(true);
+    }
     state.selectedVoiceStep = safeIdx;
     const st = WARMUP_STEPS[safeIdx];
     document.querySelectorAll(".voice-step-btn").forEach((b) => {
@@ -872,8 +958,22 @@
     if (rightEl) rightEl.textContent = st.right;
     const avoidEl = $("voiceAvoidText");
     if (avoidEl) avoidEl.textContent = st.avoid;
-    const cueBtn = $("btnVoicePlayCue");
-    if (cueBtn) cueBtn.textContent = st.cueLabel;
+
+    const pitchBtn = $("btnVoicePlayPitch");
+    if (pitchBtn) {
+      if (st.pitchLabel && st.cueMidi !== null) {
+        pitchBtn.textContent = st.pitchLabel;
+        pitchBtn.classList.remove("hidden");
+      } else {
+        pitchBtn.classList.add("hidden");
+      }
+    }
+    const metaEl = $("voiceCueMeta");
+    if (metaEl) {
+      delete metaEl.dataset.err;
+      metaEl.textContent = defaultVoiceCueMeta(st);
+    }
+    resetVoiceCueButtonUI();
 
     if (syncTimer && state.warmupRunning) {
       state.warmupStartMs = performance.now() - st.start * 1000;
@@ -886,36 +986,81 @@
   }
 
   function playVoiceStepCue() {
-    const st = WARMUP_STEPS[state.selectedVoiceStep] || WARMUP_STEPS[0];
-    if (st.cueType === "sigh") {
-      try {
-        const ctx = ensureAudioCtx();
-        const now = ctx.currentTime;
-        const osc = ctx.createOscillator();
-        const sub = ctx.createOscillator();
-        const gain = ctx.createGain();
-        const fHi = midiToFreq(55); // 低5·Sol
-        const fLo = midiToFreq(52); // 低3·Mi，柔和叹气下滑
-        osc.type = "triangle";
-        sub.type = "sine";
-        osc.frequency.setValueAtTime(fHi, now);
-        osc.frequency.exponentialRampToValueAtTime(fLo, now + 0.95);
-        sub.frequency.setValueAtTime(fHi, now);
-        sub.frequency.exponentialRampToValueAtTime(fLo, now + 0.95);
-        gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.exponentialRampToValueAtTime(0.16, now + 0.08);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.15);
-        osc.connect(gain);
-        sub.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        sub.start(now);
-        osc.stop(now + 1.18);
-        sub.stop(now + 1.18);
-      } catch (_) {}
-    } else {
-      playPureTone(st.cueMidi, 1.3);
+    const idx = state.selectedVoiceStep;
+    const st = WARMUP_STEPS[idx] || WARMUP_STEPS[0];
+    if (state.voiceCuePlayingStep === idx) {
+      stopVoiceStepCue(true);
+      return;
     }
+    stopVoiceStepCue(false);
+    const seq = ++state.voiceCuePlaySeq;
+    const audio = ensureVoiceCueAudio();
+    const metaEl = $("voiceCueMeta");
+    if (metaEl) {
+      delete metaEl.dataset.err;
+      metaEl.textContent = "正在播放真人示范音（已暂锁声质防外放回采）…";
+    }
+    const cueBtn = $("btnVoicePlayCue");
+    if (cueBtn) {
+      cueBtn.textContent = "■ 停止示范";
+      cueBtn.classList.add("btn-playing");
+      cueBtn.setAttribute("aria-pressed", "true");
+    }
+    state.voiceCuePlayingStep = idx;
+    state.voiceCueMuteUntil = performance.now() + 5000;
+
+    try {
+      const targetUrl = new URL(st.cueAudio, location.href).href;
+      if (audio.src !== targetUrl) {
+        audio.src = st.cueAudio;
+      } else if (audio.readyState > 0) {
+        try {
+          audio.currentTime = 0;
+        } catch (_) {}
+      }
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(() => {
+          if (seq !== state.voiceCuePlaySeq) return;
+          state.voiceCuePlayingStep = -1;
+          state.voiceCueMuteUntil = 0;
+          if (metaEl) {
+            metaEl.dataset.err = "1";
+            metaEl.textContent = "真人示范音加载失败，请联网刷新重试（可先按文字体感动作练习）";
+          }
+          resetVoiceCueButtonUI();
+        });
+      }
+    } catch (_) {
+      if (seq !== state.voiceCuePlaySeq) return;
+      state.voiceCuePlayingStep = -1;
+      state.voiceCueMuteUntil = 0;
+      if (metaEl) {
+        metaEl.dataset.err = "1";
+        metaEl.textContent = "真人示范音加载失败，请联网刷新重试（可先按文字体感动作练习）";
+      }
+      resetVoiceCueButtonUI();
+    }
+  }
+
+  function playVoiceStepPitch() {
+    const st = WARMUP_STEPS[state.selectedVoiceStep] || WARMUP_STEPS[0];
+    if (st.cueMidi === null || st.cueMidi === undefined) return;
+    stopVoiceStepCue(false);
+    state.voiceCueMuteUntil = performance.now() + 1450;
+    const metaEl = $("voiceCueMeta");
+    if (metaEl) {
+      delete metaEl.dataset.err;
+      metaEl.textContent = `已播定音高参考线（仅定音高，非发声示范）· 1.4 秒后恢复声质检测`;
+    }
+    playPureTone(st.cueMidi, 1.2);
+    setTimeout(() => {
+      if (state.voiceCuePlayingStep === -1 && performance.now() >= state.voiceCueMuteUntil - 30) {
+        const cur = WARMUP_STEPS[state.selectedVoiceStep] || WARMUP_STEPS[0];
+        const m = $("voiceCueMeta");
+        if (m && !m.dataset.err) m.textContent = defaultVoiceCueMeta(cur);
+      }
+    }, 1500);
   }
 
   function playWarmupChime(freq) {
@@ -937,6 +1082,7 @@
   }
 
   function stopWarmup(completed) {
+    stopVoiceStepCue(true);
     state.warmupRunning = false;
     state.warmupStageIdx = -1;
     clearInterval(state.warmupTimerId);
@@ -2409,6 +2555,9 @@
   }
 
   function switchTab(tabName) {
+    if (tabName !== "breath" && typeof stopVoiceStepCue === "function") {
+      stopVoiceStepCue(true);
+    }
     state.activeTab = tabName;
     document.querySelectorAll(".tab-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.tab === tabName);
@@ -2522,6 +2671,8 @@
     });
     const voiceCueBtn = $("btnVoicePlayCue");
     if (voiceCueBtn) voiceCueBtn.addEventListener("click", playVoiceStepCue);
+    const voicePitchBtn = $("btnVoicePlayPitch");
+    if (voicePitchBtn) voicePitchBtn.addEventListener("click", playVoiceStepPitch);
     document.querySelectorAll(".jump-voice-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         switchTab("breath");

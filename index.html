@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#111315" />
+  <meta id="metaThemeColor" name="theme-color" content="#000000" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -20,52 +20,84 @@
   </div>
 
   <div id="aiMicBanner" class="alert-banner alert-warn hidden">
-    <span>⚠️ 当前选了 AI 降噪虚拟麦（如 NVIDIA Broadcast），它会把「嘶——」音和轻柔长尾音当噪音切掉！请切换回原生麦（如 <strong>Razer Kraken Kitty V2 Pro</strong>）。</span>
+    <span>当前选了 AI 降噪虚拟麦（如 NVIDIA Broadcast），它会把「嘶——」音和轻柔长尾音当噪音切掉。请切换回原生麦（如 <strong>Razer Kraken Kitty V2 Pro</strong>）。</span>
   </div>
 
   <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark">声准</div>
-      <div>
-        <div class="brand-title">本地声乐体检与练音准工作台 <span id="demoBadge" class="badge badge-warn hidden">预览演示模式</span><span id="staticModeBadge" class="badge badge-gold hidden">纯静态离线版</span></div>
-        <div class="brand-sub">纯离线本地处理 · 录音直存工作区 · 🎧 戴头戴耳麦时请露出一只耳朵防自嗨走音</div>
-      </div>
-    </div>
-
-    <div class="mic-bar">
-      <div class="mic-select-wrap">
-        <label for="micSelect">输入麦克风</label>
-        <select id="micSelect">
-          <option value="">点击右侧按钮授权并读取麦克风...</option>
-        </select>
-      </div>
-
-      <button id="btnMicToggle" class="btn btn-primary">启用麦克风</button>
-
-      <div class="meter-box" title="实时输入电平">
-        <div class="meter-label">
-          <span>收音电平</span>
-          <span id="meterDb" class="mono">-- dB</span>
+    <div class="topbar-inner">
+      <div class="nav-row">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" />
+            </svg>
+          </div>
+          <div class="brand-meta">
+            <div class="brand-title">
+              <span>声准</span>
+              <span class="brand-title-pc">· 本地声乐体检与练音准工作台</span>
+              <span id="demoBadge" class="badge badge-warn hidden">演示</span>
+              <span id="staticModeBadge" class="badge badge-gold hidden">离线版</span>
+            </div>
+            <div class="brand-sub">纯本地运算 · 零音频上传 · 戴头戴耳麦建议露出一只耳朵防跑音</div>
+          </div>
         </div>
-        <div class="meter-track">
-          <div id="meterFill" class="meter-fill"></div>
+
+        <div class="nav-quick">
+          <button id="btnThemeToggle" type="button" class="icon-btn" aria-label="切换深色或浅色外观" title="切换深色 / 浅色">
+            <svg class="ico-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+            </svg>
+            <svg class="ico-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z" />
+            </svg>
+          </button>
+          <button id="btnTipsToggle" type="button" class="icon-btn" aria-label="手机与华为浏览器使用提醒" title="手机使用提醒">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 11v5M12 8h.01" />
+            </svg>
+          </button>
+          <button id="btnMicToggle" type="button" class="btn btn-primary btn-mic-pill">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="3" width="6" height="11" rx="3" />
+              <path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6" />
+            </svg>
+            <span id="btnMicLabel">启用麦克风</span>
+          </button>
         </div>
       </div>
 
-      <span id="denoiseBadge" class="badge badge-muted">未连接</span>
+      <div class="mic-bar">
+        <div class="mic-select-wrap">
+          <select id="micSelect" aria-label="输入麦克风">
+            <option value="">点击右上角授权并读取麦克风...</option>
+          </select>
+        </div>
+
+        <div class="meter-box" title="实时输入电平">
+          <div class="meter-track">
+            <div id="meterFill" class="meter-fill"></div>
+          </div>
+          <span id="meterDb" class="mono meter-db">-- dB</span>
+        </div>
+
+        <span id="denoiseBadge" class="badge badge-muted">未连接</span>
+      </div>
     </div>
   </header>
 
   <section class="mobile-tips-wrap">
     <details id="mobileTipsDetails" class="mobile-tips">
       <summary class="mobile-tips-summary">
-        <span>📱 手机/华为浏览器使用提醒（点开看 3 条避坑 &amp; 添加到桌面）</span>
+        <span class="tips-sum-text">手机 / 华为浏览器避坑与添加到桌面</span>
         <button id="btnInstallPwa" type="button" class="btn btn-primary btn-sm install-pwa-btn hidden">添加到桌面</button>
       </summary>
       <ul class="mobile-tips-list">
-        <li><strong>HTTPS 下授权麦：</strong>手机必须打开 <code>https://</code> 网址（如 GitHub Pages）才能授权麦克风；音高计算与录音全部纯本地完成，<strong>绝不上传任何音频</strong>。</li>
-        <li><strong>华为 / 鸿蒙浏览器避坑：</strong>若授权后无声或报麦错，请先关闭浏览器「<strong>坚盾守护模式 / 高级安全模式</strong>」，并到系统设置确认已给浏览器开启麦克风权限。</li>
-        <li><strong>添加到桌面：</strong>点浏览器底部菜单 <code>☰</code> →「<strong>添加到桌面</strong>」，后续可直接像 App 一样竖屏全屏打开练音准。</li>
+        <li><strong>HTTPS 下授权麦：</strong>手机必须打开 <code>https://</code> 网址（如 GitHub Pages）才能授权麦克风；音高计算与录音全程纯本地完成，<strong>绝不上传任何音频</strong>。</li>
+        <li><strong>华为 / 鸿蒙浏览器避坑：</strong>若授权后无声或报麦错，请关闭浏览器「<strong>坚盾守护模式 / 高级安全模式</strong>」，并到系统设置确认已给浏览器开启麦克风权限。</li>
+        <li><strong>添加到桌面：</strong>点浏览器底部菜单 <code>☰</code> →「<strong>添加到桌面</strong>」，后续可像原生 App 一样竖屏全屏打开练音准。</li>
       </ul>
     </details>
   </section>
@@ -76,20 +108,56 @@
       <span id="stripBreath" class="strip-v mono">未测</span>
     </div>
     <div class="strip-item">
-      <span class="strip-k">舒适音域（不扯脖子）</span>
+      <span class="strip-k">舒适音域</span>
       <span id="stripRange" class="strip-v mono">未测</span>
     </div>
     <div class="strip-item">
-      <span class="strip-k">本地保存目录</span>
+      <span class="strip-k">本地存储</span>
       <span id="stripDir" class="strip-v mono">recordings\</span>
     </div>
   </section>
 
-  <nav class="tabs" role="tablist">
-    <button class="tab-btn active" data-tab="breath"><span class="tab-label-pc">1. 气息底盘（嘶音秒数）</span><span class="tab-label-mb"><span class="tab-ico">气</span><span class="tab-txt">气息</span></span></button>
-    <button class="tab-btn" data-tab="range"><span class="tab-label-pc">2. 舒适音域（高低音摸底）</span><span class="tab-label-mb"><span class="tab-ico">域</span><span class="tab-txt">音域</span></span></button>
-    <button class="tab-btn" data-tab="record"><span class="tab-label-pc">3. 练音准 &amp; 录 45 秒干声</span><span class="tab-label-mb"><span class="tab-ico">音</span><span class="tab-txt">练音准</span></span></button>
-    <button class="tab-btn" data-tab="history"><span class="tab-label-pc">4. 我的录音与体检历史</span><span class="tab-label-mb"><span class="tab-ico">录</span><span class="tab-txt">历史</span></span></button>
+  <nav class="tabs" role="tablist" aria-label="功能切换">
+    <button class="tab-btn active" type="button" data-tab="breath" role="tab">
+      <span class="tab-label-pc">气息底盘</span>
+      <span class="tab-label-mb">
+        <svg class="tab-svg" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 8h11a2.5 2.5 0 1 0-2.5-2.5" />
+          <path d="M3 12h15a3 3 0 1 1-3 3" />
+          <path d="M3 16h7a2 2 0 1 1-2 2" />
+        </svg>
+        <span class="tab-txt">气息</span>
+      </span>
+    </button>
+    <button class="tab-btn" type="button" data-tab="range" role="tab">
+      <span class="tab-label-pc">舒适音域</span>
+      <span class="tab-label-mb">
+        <svg class="tab-svg" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 12h2l2.5-6 4 12 3.5-8 2.5 2H21" />
+        </svg>
+        <span class="tab-txt">音域</span>
+      </span>
+    </button>
+    <button class="tab-btn" type="button" data-tab="record" role="tab">
+      <span class="tab-label-pc">练音准 &amp; 录音</span>
+      <span class="tab-label-mb">
+        <svg class="tab-svg" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="3" width="6" height="11" rx="3" />
+          <path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6" />
+        </svg>
+        <span class="tab-txt">练音准</span>
+      </span>
+    </button>
+    <button class="tab-btn" type="button" data-tab="history" role="tab">
+      <span class="tab-label-pc">历史档案</span>
+      <span class="tab-label-mb">
+        <svg class="tab-svg" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.5" />
+          <path d="M12 7.5V12l3 2" />
+        </svg>
+        <span class="tab-txt">历史</span>
+      </span>
+    </button>
   </nav>
 
   <main class="workspace">
@@ -98,7 +166,12 @@
       <div id="warmupCard" class="card warmup-card">
         <div class="warmup-head">
           <div class="warmup-title-group">
-            <h2>🌬 唱前 30 秒松喉开嗓</h2>
+            <span class="section-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 9h10a2.5 2.5 0 1 0-2.5-2.5M3 13.5h14.5a2.5 2.5 0 1 1-2.5 2.5" />
+              </svg>
+            </span>
+            <h2>唱前 30 秒松喉开嗓</h2>
             <span id="warmupStageBadge" class="badge badge-gold">叹气 → 轻哼 → 说话位</span>
           </div>
           <div class="warmup-actions">
@@ -116,22 +189,22 @@
         <div class="card">
           <div class="card-head">
             <h2>「嘶——(S)」气息稳度测试</h2>
-            <span class="chip">第 1 关基础 · 目标 15~20 秒</span>
+            <span class="chip">目标 15~20 秒</span>
           </div>
           <ol class="guide-list">
-            <li><strong>闻花香深吸气</strong>：鼻子轻轻吸气，肩膀别抬起来，肚子和腰两侧微微鼓起。</li>
-            <li><strong>匀速发「嘶——」音</strong>：像吹灭蜡烛那样均匀吐气（或含细吸管吹气），点开始计时，直到声音开始抖或快断气时点停表。</li>
+            <li><strong>闻花香深吸气</strong>：鼻子轻吸，肩膀别抬，肚子和腰两侧微微鼓起。</li>
+            <li><strong>匀速发「嘶——」音</strong>：像吹灭蜡烛那样均匀吐气，开始抖或快断气时点停表。</li>
           </ol>
 
           <div class="timer-display">
             <div id="breathTimer" class="big-timer mono">00.0 <small>秒</small></div>
-            <div id="breathRating" class="rating-pill">等待测试（可按空格键启停）</div>
+            <div id="breathRating" class="rating-pill">等待测试（桌面端可按空格键启停）</div>
           </div>
 
           <div class="btn-row">
-            <button id="btnBreathStart" class="btn btn-primary btn-lg">开始计时</button>
-            <button id="btnBreathLock" class="btn btn-outline" disabled>锁存本次成绩</button>
-            <button id="btnBreathSaveOnly" class="btn btn-ghost" disabled>仅存此项指标到档案</button>
+            <button id="btnBreathStart" type="button" class="btn btn-primary btn-lg">开始计时</button>
+            <button id="btnBreathLock" type="button" class="btn btn-outline" disabled>锁存本次成绩</button>
+            <button id="btnBreathSaveOnly" type="button" class="btn btn-ghost" disabled>仅存此项指标到档案</button>
           </div>
           <div id="breathSaveMsg" class="inline-msg"></div>
         </div>
@@ -143,10 +216,10 @@
           </div>
           <canvas id="breathCanvas" class="viz-canvas" width="640" height="240"></canvas>
           <div class="tier-grid">
-            <div class="tier-box"><strong>&lt; 10 秒</strong><span>偏短：前两周先练匀气</span></div>
-            <div class="tier-box"><strong>10 ~ 15 秒</strong><span>起步：够唱短句，继续稳</span></div>
-            <div class="tier-box"><strong>15 ~ 20 秒</strong><span>够用：大多数流行歌稳了</span></div>
-            <div class="tier-box"><strong>&ge; 20 秒</strong><span>很稳：长音尾音不容易掉</span></div>
+            <div class="tier-box"><strong>&lt; 10 秒</strong><span>偏短：先练匀气</span></div>
+            <div class="tier-box"><strong>10 ~ 15 秒</strong><span>起步：够唱短句</span></div>
+            <div class="tier-box"><strong>15 ~ 20 秒</strong><span>够用：流行稳了</span></div>
+            <div class="tier-box"><strong>&ge; 20 秒</strong><span>很稳：尾音扎实</span></div>
           </div>
         </div>
       </div>
@@ -158,7 +231,7 @@
         <div class="card">
           <div class="card-head">
             <h2>实时音高与准度标尺</h2>
-            <span class="chip">连续稳住 0.25 秒才记入范围，防杂音误触</span>
+            <span class="chip">稳住 0.25 秒记入范围</span>
           </div>
 
           <div class="pitch-hero">
@@ -171,9 +244,9 @@
             </div>
             <div class="cents-meter-wrap">
               <div class="cents-head">
-                <span>偏低 (-)</span>
+                <span>偏低</span>
                 <span id="rangeCentsText" class="mono">等待发声</span>
-                <span>偏高 (+)</span>
+                <span>偏高</span>
               </div>
               <div class="cents-track">
                 <div class="cents-zone"></div>
@@ -188,17 +261,17 @@
           <canvas id="rangeCanvas" class="viz-canvas" width="760" height="260"></canvas>
 
           <div class="btn-row mt-12">
-            <button id="btnRangeScan" class="btn btn-primary">开始测舒适音域（别扯脖子）</button>
-            <button id="btnRangeReset" class="btn btn-ghost">重置范围</button>
-            <button id="btnRangeLock" class="btn btn-outline" disabled>锁存音域数据</button>
-            <button id="btnRangeSaveOnly" class="btn btn-ghost" disabled>仅存音域到档案</button>
+            <button id="btnRangeScan" type="button" class="btn btn-primary btn-lg">开始测舒适音域（别扯脖子）</button>
+            <button id="btnRangeReset" type="button" class="btn btn-ghost">重置范围</button>
+            <button id="btnRangeLock" type="button" class="btn btn-outline" disabled>锁存音域数据</button>
+            <button id="btnRangeSaveOnly" type="button" class="btn btn-ghost" disabled>仅存音域到档案</button>
           </div>
           <div id="rangeSaveMsg" class="inline-msg"></div>
         </div>
 
         <div class="card">
           <div class="card-head">
-            <h2>你的舒适区 &amp; 降 Key 试唱参考</h2>
+            <h2>你的舒适区 &amp; 降 Key 参考</h2>
           </div>
           <p class="tip-text">闭嘴轻哼「嗯——」，从中间音先往下滑到发虚的最低音，再往上滑到<strong>脖子快开始发紧前</strong>就停。</p>
           <div class="range-pair">
@@ -215,7 +288,7 @@
           </div>
 
           <div class="song-advice">
-            <h3>3 首梯队歌试唱参考 <small>（仅供参考，以不扯脖子为准）</small></h3>
+            <h3>3 首梯队歌试唱参考 <small>以不扯脖子为准</small></h3>
             <ul id="songAdviceList" class="advice-list">
               <li>
                 <div class="advice-top"><span>1 号《消愁》</span><em>先测出舒适最高音后给出试调建议</em></div>
@@ -239,12 +312,12 @@
     <section id="tab-record" class="tab-panel">
       <div class="card pitch-stage-card">
         <div class="card-head">
-          <h2>实时音高轨迹图（盯着线唱稳 3 秒不飘）</h2>
+          <h2>实时音高轨迹</h2>
           <div class="live-readout">
             <span id="recLiveNote" class="badge badge-gold mono">--</span>
             <span id="recLiveHz" class="muted-text mono">-- Hz</span>
             <span id="recSolidityBadge" class="badge badge-muted solidity-badge" title="基于麦克风波形周期性与响度的纯本地声学参考，非医学判断">声质：待发声</span>
-            <span id="recTargetInfo" class="muted-text">点下方参考键可画出目标参考线</span>
+            <span id="recTargetInfo" class="muted-text">点下方参考键画出目标参考线</span>
           </div>
         </div>
         <canvas id="recordPitchCanvas" class="viz-canvas viz-tall" width="1280" height="270"></canvas>
@@ -253,7 +326,7 @@
       <div class="grid-two mt-16">
         <div class="card">
           <div class="card-head">
-            <h2>标准参考音键盘 &amp; 节拍器</h2>
+            <h2>参考音键盘 &amp; 练耳</h2>
             <span class="muted-text">点一下发声 1.2 秒</span>
           </div>
           <div id="refKeyboard" class="ref-keyboard"></div>
@@ -261,7 +334,12 @@
           <div id="earChallengeBox" class="ear-box">
             <div class="ear-head">
               <div class="ear-title-group">
-                <strong>🎯 听音抓准（盲听 5 题）</strong>
+                <svg class="ear-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 13v-1a8 8 0 0 1 16 0v1" />
+                  <rect x="3" y="13" width="4" height="6" rx="2" />
+                  <rect x="17" y="13" width="4" height="6" rx="2" />
+                </svg>
+                <strong>听音抓准（盲听 5 题）</strong>
                 <span id="earProgress" class="chip mono">5 题/局</span>
               </div>
               <div class="ear-actions">
@@ -283,20 +361,18 @@
               <strong>节拍器</strong>
               <span id="metroBpmVal" class="mono">76 BPM</span>
             </div>
-            <input id="metroSlider" type="range" min="60" max="120" value="76" />
-            <button id="btnMetroToggle" class="btn btn-outline btn-sm">开启节拍器</button>
+            <input id="metroSlider" type="range" min="60" max="120" value="76" aria-label="节拍器速度" />
+            <button id="btnMetroToggle" type="button" class="btn btn-outline btn-sm">开启节拍器</button>
           </div>
 
           <div class="tool-hint-box">
-            <strong>练功配合用法：</strong><br />
-            1. <strong>抓单音稳度</strong>：点上方任意键（如 <code>中1·Do (C4)</code>），盯着上方金色虚线唱稳 3 秒不往下掉。<br />
-            2. <strong>稳节奏踩拍</strong>：开启节拍器边轻哼边用手拍大腿，先稳住拍子再唱词。
+            <strong>练功配合：</strong>先点参考键（如 <code>中1·Do (C4)</code>）唱稳 3 秒成直线，再用上方「盲听 5 题」关线验耳；跟拍时打开节拍器边轻哼边踩拍。
           </div>
         </div>
 
         <div class="card">
           <div class="card-head">
-            <h2>45 秒无修音干声录制（一键存盘给 AI 面诊）</h2>
+            <h2>无修音干声录制</h2>
             <span id="recTimer" class="chip mono">00:00 / 02:00</span>
           </div>
 
@@ -327,9 +403,12 @@
           </div>
 
           <div class="btn-row mt-12">
-            <button id="btnRecordToggle" class="btn btn-danger btn-lg">开始录干声（建议 45 秒）</button>
-            <button id="btnSaveTake" class="btn btn-primary btn-lg" disabled>💾 一键保存到本地给 AI 面诊</button>
-            <button id="btnDownloadWav" class="btn btn-outline btn-lg" disabled>⬇️ 下载 .wav 录音</button>
+            <button id="btnRecordToggle" type="button" class="btn btn-danger btn-lg btn-rec">
+              <span class="rec-dot" aria-hidden="true"></span>
+              <span id="btnRecordLabel">开始录干声（建议 45 秒）</span>
+            </button>
+            <button id="btnSaveTake" type="button" class="btn btn-primary btn-lg" disabled>一键保存到本地给 AI 面诊</button>
+            <button id="btnDownloadWav" type="button" class="btn btn-outline btn-lg" disabled>下载 .wav 录音</button>
           </div>
 
           <div id="recStatsLine" class="muted-text mt-10 mono"></div>
@@ -348,10 +427,10 @@
     <section id="tab-history" class="tab-panel">
       <div class="card">
         <div class="card-head">
-          <h2>我的录音与体检历史（Day0 对比照妖镜）</h2>
+          <h2>录音与体检历史</h2>
           <div class="btn-row">
-            <button id="btnClearLocalHistory" class="btn btn-ghost btn-sm hidden">清空本机历史</button>
-            <button id="btnRefreshHistory" class="btn btn-outline btn-sm">刷新列表</button>
+            <button id="btnClearLocalHistory" type="button" class="btn btn-ghost btn-sm hidden">清空本机历史</button>
+            <button id="btnRefreshHistory" type="button" class="btn btn-outline btn-sm">刷新列表</button>
           </div>
         </div>
         <div id="historyList" class="history-list">
@@ -362,7 +441,7 @@
   </main>
 
   <footer class="footer-bar">
-    <span><strong>护嗓红线：</strong>练唱中一旦感觉喉咙刺痛、明显干痒、发紧或声音嘶哑，请<strong>立刻停练并多喝温水</strong>，绝不硬顶高音。</span>
+    <span class="footer-pill"><strong>护嗓红线</strong> 练唱中若喉咙刺痛、明显干痒、发紧或嘶哑，立刻停练并多喝温水，绝不硬顶高音。</span>
   </footer>
 
   <script src="app.js"></script>

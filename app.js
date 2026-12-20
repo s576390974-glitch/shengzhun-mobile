@@ -7,6 +7,7 @@
   const GRID_LEFT_PAD = 74;
   const LOCAL_BASELINE_KEY = "shengzhun_baseline_v1";
   const LOCAL_HISTORY_KEY = "shengzhun_history_v1";
+  const LOCAL_THEME_KEY = "shengzhun_theme_v1";
   const MAX_LOCAL_HISTORY = 50;
   const WARMUP_STEPS = [
     { start: 0, end: 10, badge: "第 1 段 · 轻轻叹气", text: "像累了一天轻叹口气「哈——」，下巴和肩膀放沉，别压嗓子" },
@@ -382,7 +383,7 @@
       state.mediaStream = null;
     }
     state.micActive = false;
-    $("btnMicToggle").textContent = "启用麦克风";
+    setMicButtonLabel("启用麦克风");
     $("denoiseBadge").textContent = "未连接";
     $("denoiseBadge").className = "badge badge-muted";
     $("meterFill").style.width = "0%";
@@ -522,6 +523,103 @@
     return String(tag || "干声录音").replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 28) || "干声录音";
   }
 
+  function setMicButtonLabel(text) {
+    const lbl = $("btnMicLabel");
+    if (lbl) lbl.textContent = text;
+    else $("btnMicToggle").textContent = text;
+  }
+
+  function setRecordButtonState(recording, labelText) {
+    const btn = $("btnRecordToggle");
+    const lbl = $("btnRecordLabel");
+    if (lbl) lbl.textContent = labelText;
+    else btn.textContent = labelText;
+    btn.classList.toggle("is-recording", !!recording);
+    btn.className = recording
+      ? "btn btn-primary btn-lg btn-rec is-recording"
+      : "btn btn-danger btn-lg btn-rec";
+  }
+
+  function applyTheme(theme, persist) {
+    const next = theme === "light" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    const meta = $("metaThemeColor");
+    if (meta) meta.setAttribute("content", next === "light" ? "#f2f2f7" : "#000000");
+    if (persist) {
+      try { localStorage.setItem(LOCAL_THEME_KEY, next); } catch (_) {}
+    }
+  }
+
+  function initTheme() {
+    const q = new URLSearchParams(location.search).get("theme");
+    if (q === "light" || q === "dark") {
+      applyTheme(q, false);
+      return;
+    }
+    let saved = "dark";
+    try {
+      const v = localStorage.getItem(LOCAL_THEME_KEY);
+      if (v === "light" || v === "dark") saved = v;
+    } catch (_) {}
+    applyTheme(saved, false);
+  }
+
+  function getCanvasTheme() {
+    const isLight = document.documentElement.dataset.theme === "light";
+    return isLight
+      ? {
+          grid: "rgba(60, 60, 67, 0.14)",
+          midC: "rgba(0, 122, 255, 0.40)",
+          label: "rgba(60, 60, 67, 0.62)",
+          labelC4: "#007aff",
+          hint: "rgba(60, 60, 67, 0.56)",
+          breath: "#007aff",
+          breathTop: "rgba(0, 122, 255, 0.24)",
+          breathBot: "rgba(0, 122, 255, 0.01)",
+          curve: "#34c759",
+          curveGlow: "rgba(52, 199, 89, 0.30)",
+          target: "#ff9500",
+          band: "rgba(255, 149, 0, 0.13)",
+          maskBg: "rgba(255, 255, 255, 0.86)",
+          maskBorder: "rgba(0, 122, 255, 0.35)",
+          maskTitle: "#007aff",
+          maskSub: "rgba(60, 60, 67, 0.78)"
+        }
+      : {
+          grid: "rgba(235, 235, 245, 0.08)",
+          midC: "rgba(10, 132, 255, 0.42)",
+          label: "rgba(235, 235, 245, 0.46)",
+          labelC4: "#0a84ff",
+          hint: "rgba(235, 235, 245, 0.45)",
+          breath: "#0a84ff",
+          breathTop: "rgba(10, 132, 255, 0.28)",
+          breathBot: "rgba(10, 132, 255, 0.0)",
+          curve: "#30d158",
+          curveGlow: "rgba(48, 209, 88, 0.42)",
+          target: "#ff9f0a",
+          band: "rgba(255, 159, 10, 0.14)",
+          maskBg: "rgba(28, 28, 30, 0.86)",
+          maskBorder: "rgba(10, 132, 255, 0.45)",
+          maskTitle: "#0a84ff",
+          maskSub: "rgba(235, 235, 245, 0.76)"
+        };
+  }
+
+  function strokeRoundedRect(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.closePath();
+  }
+
   function getMicHelpTip() {
     return [
       "排查建议：",
@@ -587,7 +685,7 @@
       state.selectedMicLabel = trackLabel || $("micSelect").selectedOptions[0]?.textContent || "默认麦克风";
       updateMicWarning();
 
-      $("btnMicToggle").textContent = "切换 / 重连麦克风";
+      setMicButtonLabel("切换 / 重连麦");
       $("denoiseBadge").textContent = "已强制关闭浏览器降噪";
       $("denoiseBadge").className = "badge badge-ok";
     } catch (err) {
@@ -916,11 +1014,11 @@
     state.rangeScanning = !state.rangeScanning;
     if (state.rangeScanning) {
       $("btnRangeScan").textContent = "暂停音域采集";
-      $("btnRangeScan").className = "btn btn-danger";
+      $("btnRangeScan").className = "btn btn-danger btn-lg";
       $("rangeSaveMsg").textContent = "";
     } else {
       $("btnRangeScan").textContent = "继续测舒适音域";
-      $("btnRangeScan").className = "btn btn-primary";
+      $("btnRangeScan").className = "btn btn-primary btn-lg";
     }
   }
 
@@ -1320,8 +1418,7 @@
     $("saveResultBox").classList.add("hidden");
     $("btnSaveTake").disabled = true;
     $("btnDownloadWav").disabled = true;
-    $("btnRecordToggle").textContent = "停止录音";
-    $("btnRecordToggle").className = "btn btn-primary btn-lg";
+    setRecordButtonState(true, "停止录音");
     $("recStatsLine").textContent = "正在录制原生无修音干声...";
 
     clearInterval(state.recordTimerId);
@@ -1340,8 +1437,7 @@
     state.recording = false;
     clearInterval(state.recordTimerId);
 
-    $("btnRecordToggle").textContent = "重新录干声（建议 45 秒）";
-    $("btnRecordToggle").className = "btn btn-danger btn-lg";
+    setRecordButtonState(false, "重新录干声（建议 45 秒）");
 
     if (state.recordSamplesCount < state.sampleRate * 0.5) {
       $("recStatsLine").textContent = "录音时长太短（不足 0.5 秒），请重新录制。";
@@ -1475,7 +1571,7 @@
       alert(`保存失败：${err.message || err}`);
     } finally {
       $("btnSaveTake").disabled = false;
-      $("btnSaveTake").textContent = "💾 一键保存到本地给 AI 面诊";
+      $("btnSaveTake").textContent = "一键保存到本地给 AI 面诊";
     }
   }
 
@@ -1665,9 +1761,10 @@
     const sized = syncCanvasSize($("breathCanvas"));
     if (!sized) return;
     const { ctx, w, h } = sized;
+    const pal = getCanvasTheme();
     ctx.clearRect(0, 0, w, h);
 
-    ctx.strokeStyle = "#222730";
+    ctx.strokeStyle = pal.grid;
     ctx.lineWidth = 1;
     [0.25, 0.5, 0.75].forEach((r) => {
       ctx.beginPath();
@@ -1678,8 +1775,8 @@
 
     const data = state.breathHistory;
     if (data.length === 0) {
-      ctx.fillStyle = "#6c7480";
-      ctx.font = w < 460 ? "12px Microsoft YaHei UI, sans-serif" : "13px Microsoft YaHei UI, sans-serif";
+      ctx.fillStyle = pal.hint;
+      ctx.font = w < 460 ? "12px -apple-system, PingFang SC, sans-serif" : "13px -apple-system, PingFang SC, sans-serif";
       ctx.textAlign = "center";
       ctx.fillText(
         w < 460 ? "点「开始计时」发「嘶——」音查看气流平稳度" : "点左侧「开始计时」并发「嘶——」音，这里会画出你的气流平稳度",
@@ -1689,63 +1786,91 @@
       return;
     }
 
-    ctx.strokeStyle = "#e5a952";
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
     const step = w / Math.max(1, data.length - 1);
-    data.forEach((v, idx) => {
-      const x = idx * step;
-      const y = h - 18 - v * (h - 36);
-      if (idx === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
+    const pts = data.map((v, idx) => ({
+      x: idx * step,
+      y: h - 18 - v * (h - 36)
+    }));
+
+    // 渐变面积填充（Apple 健康曲线风格）
+    const grad = ctx.createLinearGradient(0, 12, 0, h - 10);
+    grad.addColorStop(0, pal.breathTop);
+    grad.addColorStop(1, pal.breathBot);
+    ctx.beginPath();
+    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.lineTo(pts[pts.length - 1].x, h);
+    ctx.lineTo(pts[0].x, h);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.save();
+    ctx.strokeStyle = pal.breath;
+    ctx.lineWidth = 2.5;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
     ctx.stroke();
+
+    const last = pts[pts.length - 1];
+    ctx.fillStyle = pal.breath;
+    ctx.beginPath();
+    ctx.arc(last.x, last.y, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   function drawPitchGrid(ctx, w, h, minMidi, maxMidi) {
+    const pal = getCanvasTheme();
     const leftPad = getGridLeftPad(w);
     const gridNotes = [36, 43, 48, 52, 55, 60, 64, 67, 72, 76, 84]; // C2~C6 关键参考线
-    ctx.font = w < 460 ? '10px "Microsoft YaHei UI", Consolas, sans-serif' : '11px "Microsoft YaHei UI", Consolas, sans-serif';
+    ctx.font = w < 460 ? '10px -apple-system, SF Mono, Consolas, sans-serif' : '11px -apple-system, SF Mono, Consolas, sans-serif';
     ctx.textAlign = "left";
 
     gridNotes.forEach((m) => {
       if (m < minMidi || m > maxMidi) return;
       const y = h - ((m - minMidi) / (maxMidi - minMidi)) * (h - 24) - 12;
-      ctx.strokeStyle = m === 60 ? "rgba(229,169,82,0.32)" : "#1e232b";
-      ctx.lineWidth = m === 60 ? 1.5 : 1;
+      ctx.strokeStyle = m === 60 ? pal.midC : pal.grid;
+      ctx.lineWidth = m === 60 ? 1.3 : 1;
       ctx.beginPath();
       ctx.moveTo(leftPad - 4, y);
-      ctx.lineTo(w, y);
+      ctx.lineTo(w - 6, y);
       ctx.stroke();
 
       const info = freqToNoteInfo(midiToFreq(m));
       const oct = Math.floor(m / 12) - 1;
       const s = SOLFEGE_SHORT[((m % 12) + 12) % 12];
       const label = `${octaveTag(oct)}${s}·${info.note}`;
-      ctx.fillStyle = m === 60 ? "#e5a952" : "#7c8594";
-      ctx.fillText(label, 5, y + 4);
+      ctx.fillStyle = m === 60 ? pal.labelC4 : pal.label;
+      ctx.fillText(label, 6, y + 3.5);
     });
   }
 
   function drawCurve(ctx, w, h, points, minMidi, maxMidi, emptyHint, emptyHintShort) {
+    const pal = getCanvasTheme();
     const leftPad = getGridLeftPad(w);
     if (!points || points.length === 0 || points.every((p) => p === null)) {
-      ctx.fillStyle = "#6c7480";
-      ctx.font = w < 460 ? "12px Microsoft YaHei UI, sans-serif" : "13px Microsoft YaHei UI, sans-serif";
+      ctx.fillStyle = pal.hint;
+      ctx.font = w < 460 ? "12px -apple-system, PingFang SC, sans-serif" : "13px -apple-system, PingFang SC, sans-serif";
       ctx.textAlign = "center";
       ctx.fillText(w < 460 && emptyHintShort ? emptyHintShort : emptyHint, (w + leftPad) / 2, h / 2);
       return;
     }
 
-    const drawW = w - leftPad - 10;
+    const drawW = w - leftPad - 12;
     const step = drawW / Math.max(1, points.length - 1);
 
-    ctx.strokeStyle = "#34d399";
+    ctx.save();
+    ctx.strokeStyle = pal.curve;
     ctx.lineWidth = w < 460 ? 2.6 : 3;
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
+    ctx.shadowColor = pal.curveGlow;
+    ctx.shadowBlur = 7;
 
     let drawing = false;
+    let lastPt = null;
     ctx.beginPath();
     points.forEach((m, i) => {
       if (m === null || m < minMidi || m > maxMidi) {
@@ -1754,6 +1879,7 @@
       }
       const x = leftPad + i * step;
       const y = h - ((m - minMidi) / (maxMidi - minMidi)) * (h - 24) - 12;
+      lastPt = { x, y };
       if (!drawing) {
         ctx.moveTo(x, y);
         drawing = true;
@@ -1762,6 +1888,20 @@
       }
     });
     ctx.stroke();
+
+    if (lastPt) {
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = pal.curve;
+      ctx.beginPath();
+      ctx.arc(lastPt.x, lastPt.y, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(lastPt.x, lastPt.y, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   function drawRangeCanvas() {
@@ -1789,6 +1929,7 @@
     const sized = syncCanvasSize($("recordPitchCanvas"));
     if (!sized) return;
     const { ctx, w, h } = sized;
+    const pal = getCanvasTheme();
     ctx.clearRect(0, 0, w, h);
 
     const minMidi = 40; // E2
@@ -1796,26 +1937,26 @@
     const leftPad = getGridLeftPad(w);
     drawPitchGrid(ctx, w, h, minMidi, maxMidi);
 
-    // 盲听挑战作答期间隐藏曲线与参考线，逼耳朵抓音
+    // 盲听挑战作答期间隐藏曲线与参考线，用圆角玻璃遮罩提示
     if (state.ear.active && (state.ear.phase === "playing" || state.ear.phase === "listening")) {
       ctx.save();
-      ctx.fillStyle = "rgba(17, 19, 21, 0.72)";
-      ctx.fillRect(leftPad, 14, w - leftPad - 10, h - 28);
-      ctx.strokeStyle = "rgba(229, 169, 82, 0.55)";
-      ctx.setLineDash([6, 4]);
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(leftPad, 14, w - leftPad - 10, h - 28);
-      ctx.setLineDash([]);
-      ctx.fillStyle = "#e5a952";
-      ctx.font = w < 460 ? "bold 13px Microsoft YaHei UI, sans-serif" : "bold 15px Microsoft YaHei UI, sans-serif";
+      strokeRoundedRect(ctx, leftPad, 12, w - leftPad - 10, h - 24, 14);
+      ctx.fillStyle = pal.maskBg;
+      ctx.fill();
+      ctx.strokeStyle = pal.maskBorder;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.fillStyle = pal.maskTitle;
+      ctx.font = w < 460 ? "700 13px -apple-system, PingFang SC, sans-serif" : "700 15px -apple-system, PingFang SC, sans-serif";
       ctx.textAlign = "center";
       ctx.fillText(
-        `🎧 盲听作答中（第 ${state.ear.index + 1}/${state.ear.total} 题）`,
+        `盲听作答中（第 ${state.ear.index + 1} / ${state.ear.total} 题）`,
         (leftPad + w - 10) / 2,
         h / 2 - 8
       );
-      ctx.fillStyle = "#d6d9e0";
-      ctx.font = w < 460 ? "11px Microsoft YaHei UI, sans-serif" : "12px Microsoft YaHei UI, sans-serif";
+      ctx.fillStyle = pal.maskSub;
+      ctx.font = w < 460 ? "11.5px -apple-system, PingFang SC, sans-serif" : "12.5px -apple-system, PingFang SC, sans-serif";
       ctx.fillText(
         "已隐藏音高线，请用耳朵哼稳 1.2 秒，稳住自动揭晓",
         (leftPad + w - 10) / 2,
@@ -1825,14 +1966,19 @@
       return;
     }
 
-    // 若刚点击了标准参考键，画一条水平虚线方便对齐 3 秒
+    // 若刚点击了标准参考键，画出 ±20 音分柔和达标带 + 虚线参考线
     if (state.targetRefMidi !== null && (state.demoMode || performance.now() < state.targetRefExpireAt)) {
       const m = state.targetRefMidi;
-      const y = h - ((m - minMidi) / (maxMidi - minMidi)) * (h - 24) - 12;
+      const toY = (midiVal) => h - ((midiVal - minMidi) / (maxMidi - minMidi)) * (h - 24) - 12;
+      const y = toY(m);
+      const yTop = toY(m + 0.35);
+      const yBot = toY(m - 0.35);
       ctx.save();
-      ctx.setLineDash([6, 6]);
-      ctx.strokeStyle = "#e5a952";
-      ctx.lineWidth = 2;
+      ctx.fillStyle = pal.band;
+      ctx.fillRect(leftPad, Math.min(yTop, yBot), w - leftPad - 8, Math.abs(yBot - yTop));
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = pal.target;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(leftPad, y);
       ctx.lineTo(w - 8, y);
@@ -1927,8 +2073,26 @@
   }
 
   function init() {
+    initTheme();
     if (location.protocol === "file:") {
       $("fileBanner").classList.remove("hidden");
+    }
+
+    const themeBtn = $("btnThemeToggle");
+    if (themeBtn) {
+      themeBtn.addEventListener("click", () => {
+        const cur = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+        applyTheme(cur === "light" ? "dark" : "light", true);
+      });
+    }
+    const tipsBtn = $("btnTipsToggle");
+    if (tipsBtn) {
+      tipsBtn.addEventListener("click", () => {
+        const det = $("mobileTipsDetails");
+        if (!det) return;
+        det.open = !det.open;
+        if (det.open) det.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
     }
 
     buildRefKeyboard();
